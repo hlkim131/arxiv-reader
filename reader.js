@@ -23,7 +23,8 @@
     set(k, v) { try { localStorage.setItem('pr:' + k, JSON.stringify(v)); } catch {} },
   };
   // scroll: 'edge' = 현재 문장이 읽기 영역을 벗어날 때만 스크롤(종이는 두고 자가 내려가는 방식), 'each' = 매 문장 같은 높이로
-  const cfg = Object.assign({ dim: false, ruler: false, color: 'y', scroll: 'edge' }, LS.get('cfg', {}));
+  // mode: 'bar' = 하단 컨트롤러, 'gesture' = 화면 제스처 / hand: 컨트롤러 버튼 배치 기준 손
+  const cfg = Object.assign({ dim: false, ruler: false, color: 'y', scroll: 'edge', mode: 'bar', hand: 'left' }, LS.get('cfg', {}));
   // v2: 자 선 기본값을 끔으로 바꿈. 이전 버전에서 저장된 설정(ruler:true 기본값)도 끔으로 맞춘다.
   if (!(cfg.v >= 2)) { cfg.ruler = false; cfg.v = 2; LS.set('cfg', cfg); }
   const data = Object.assign({ pos: null, hl: {} }, LS.get('doc:' + pid, {}));
@@ -122,6 +123,9 @@ html.pr-dim article.ltx_document :is(${BLOCK}):not(.pr-cur){opacity:.4}
 article.ltx_document .pr-cur{outline:2px solid rgba(66,133,244,.55);outline-offset:4px;border-radius:4px}
 ${Object.entries(COLORS).map(([c, [, v]]) => `article.ltx_document .pr-h${c}{box-shadow:-6px 0 0 ${v}}`).join('\n')}
 html.pr-on body{padding-bottom:110px!important}
+html.pr-gesture,html.pr-gesture body{overscroll-behavior-x:none}
+html.pr-gesture{touch-action:pan-y pinch-zoom}
+html.pr-gesture article.ltx_document{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 #pr-ruler{position:absolute;height:0;border-top:2px solid rgba(26,115,232,.85);pointer-events:none;z-index:2147483000;transition:top .15s ease}
 @media(prefers-reduced-motion:reduce){#pr-ruler{transition:none}}`;
   document.head.append(css);
@@ -227,7 +231,7 @@ html.pr-on body{padding-bottom:110px!important}
   /* ---------- 컨트롤러 (Shadow DOM) ---------- */
   const host = document.createElement('div');
   host.id = 'pr-host';
-  host.style.cssText = 'position:fixed;left:0;top:0;transform-origin:0 0;z-index:2147483001';
+  host.style.cssText = 'position:fixed;left:0;top:0;transform-origin:0 0;z-index:2147483001;pointer-events:none';
   const sh = host.attachShadow({ mode: 'open' });
   sh.innerHTML = `<style>
 :host{all:initial}
@@ -235,7 +239,17 @@ html.pr-on body{padding-bottom:110px!important}
 .wrap{background:#fff;color:#1f1f1f;border-top:1px solid #dadce0;box-shadow:0 -4px 18px rgba(0,0,0,.08);padding:8px 10px calc(8px + env(safe-area-inset-bottom,0px))}
 @media(prefers-color-scheme:dark){.wrap{background:#202124;color:#e8eaed;border-color:#3c4043}.sheet{background:#202124!important;color:#e8eaed}button{background:#303134!important;color:#e8eaed!important;border-color:#5f6368!important}button.pri{background:#8ab4f8!important;color:#202124!important}.li{border-color:#3c4043!important}}
 .info{font-size:12px;color:#5f6368;text-align:center;margin-bottom:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.row{display:grid;grid-template-columns:1fr 1.3fr 1.5fr 48px;gap:8px;max-width:640px;margin:auto}
+.sheet,.wrap,.hint,button.pill{pointer-events:auto}
+.row{display:grid;grid-template-columns:1fr 1.3fr 1.6fr 48px;grid-template-areas:"prev mk next more";gap:8px;max-width:640px;margin:auto}
+.row.left{grid-template-columns:1.6fr 1.3fr 1fr 48px;grid-template-areas:"next mk prev more"}
+#prev{grid-area:prev}#mk{grid-area:mk}#next{grid-area:next}#more{grid-area:more}
+.pillrow{display:flex;padding:0 12px calc(12px + env(safe-area-inset-bottom,0px))}
+.pillrow.right{justify-content:flex-end}
+button.pill{height:44px;padding:0 16px;border-radius:22px;border:0!important;background:rgba(32,33,36,.78)!important;color:#fff!important;font-size:14px;font-weight:600;gap:10px;box-shadow:0 2px 10px rgba(0,0,0,.2)}
+button.pill.streak{background:rgba(194,24,91,.9)!important}
+.hint{margin:0 12px 8px;padding:10px 14px;border-radius:12px;background:rgba(32,33,36,.92);color:#fff;font-size:14px;line-height:1.55}
+.seg{display:flex;gap:8px;margin-bottom:8px}.seg button{flex:1;height:44px;font-weight:500}
+.seg button[aria-pressed=true]{border:2px solid #1a73e8}
 button{height:52px;border-radius:12px;border:1px solid #dadce0;background:#f8f9fa;color:#1f1f1f;font-size:16px;font-weight:600;display:flex;align-items:center;justify-content:center;gap:8px;cursor:pointer;-webkit-tap-highlight-color:transparent;touch-action:manipulation;user-select:none;-webkit-user-select:none}
 button:focus-visible{outline:3px solid #1a73e8;outline-offset:2px}
 button.pri{background:#1a73e8;color:#fff;border-color:#1a73e8}
@@ -264,9 +278,11 @@ textarea{width:100%;min-height:90px;font:13px ui-monospace,monospace;margin-top:
 [hidden]{display:none!important}
 </style>
 <div class="sheet" id="sheet" hidden role="dialog" aria-label="리더 메뉴"></div>
-<div class="wrap">
+<div class="hint" id="hint" hidden role="status"></div>
+<div class="pillrow" id="pillrow" hidden><button class="pill" id="pill" aria-label="메뉴 열기"><span id="pinfo"></span><span aria-hidden="true">⋯</span></button></div>
+<div class="wrap" id="wrap">
   <div class="info" id="info"></div>
-  <div class="row">
+  <div class="row" id="row">
     <button id="prev" aria-label="이전 문장">‹ 이전</button>
     <button id="mk" aria-label="형광펜"><span class="dot" id="mkdot"></span><span id="mkt">형광펜</span></button>
     <button id="next" class="pri" aria-label="다음 문장">다음 ›</button>
@@ -296,7 +312,24 @@ textarea{width:100%;min-height:90px;font:13px ui-monospace,monospace;margin-top:
     $('mk').classList.toggle('on', !!m);
     $('mk').classList.toggle('streak', streak);
     $('mkt').textContent = streak ? '칠하는 중' : m ? '지우기' : '형광펜';
+    $('pinfo').textContent = streak ? `칠하는 중 · ${idx + 1} / ${units.length}` : `${idx + 1} / ${units.length}`;
+    $('pill').classList.toggle('streak', streak);
   }
+  function applyMode() {
+    const g = cfg.mode === 'gesture';
+    $('wrap').hidden = g; $('pillrow').hidden = !g;
+    $('row').classList.toggle('left', cfg.hand === 'left');
+    $('pillrow').classList.toggle('right', cfg.hand !== 'left');
+    document.documentElement.classList.toggle('pr-gesture', g);
+    pin();
+  }
+  let hintT = 0;
+  function toast(text, ms = 2200) {
+    clearTimeout(hintT); $('hint').textContent = text; $('hint').hidden = false; pin();
+    hintT = setTimeout(() => { $('hint').hidden = true; pin(); }, ms);
+  }
+  const GESTURE_HELP = '탭: 다음 · 오른쪽으로 밀기: 이전 · 길게 누르기: 형광펜';
+  function gestureHint() { if (!cfg.hinted) { cfg.hinted = true; saveCfg(); } toast(GESTURE_HELP, 5000); }
 
   // 형광펜: 탭 = 현재 문장 칠하기/지우기, 길게 누름 = 연속 칠하기 켜기/끄기
   let lp = null, lpFired = false;
@@ -333,7 +366,14 @@ textarea{width:100%;min-height:90px;font:13px ui-monospace,monospace;margin-top:
     const list = units.map((u, i) => [u, i]).filter(([u]) => data.hl[u.key]);
     $('sheet').innerHTML = `<button class="x" id="cx" aria-label="메뉴 닫기">✕</button><h3>형광펜 색</h3>
 <div class="chips">${Object.entries(COLORS).map(([c, [n, v]]) => `<button data-c="${c}" aria-pressed="${cfg.color === c}"><span class="dot" style="background:${v}"></span>${n}</button>`).join('')}</div>
-<p class="note">형광펜 버튼을 탭하면 현재 문장을 칠하거나 지웁니다. 길게 누르면 연속 칠하기가 켜져서, 다음으로 넘어가는 문장이 모두 칠해집니다. 다시 탭하면 멈춥니다.</p>
+<div class="acts" style="margin-top:10px"><button id="cstreak">${streak ? '연속 칠하기 멈춤' : '연속 칠하기 시작'}</button></div>
+<p class="note">${cfg.mode === 'gesture'
+  ? '화면을 길게 누르면 현재 문장을 칠하거나 지웁니다. 연속 칠하기를 켜면 넘어가는 문장이 모두 칠해지고, 길게 누르면 멈춥니다.'
+  : '형광펜 버튼을 탭하면 현재 문장을 칠하거나 지웁니다. 길게 누르면 연속 칠하기가 켜져서, 넘어가는 문장이 모두 칠해집니다. 다시 탭하면 멈춥니다.'}</p>
+<h4>조작</h4>
+<div class="seg"><button data-mode="bar" aria-pressed="${cfg.mode === 'bar'}">컨트롤러</button><button data-mode="gesture" aria-pressed="${cfg.mode === 'gesture'}">제스처</button></div>
+<div class="seg"><button data-hand="left" aria-pressed="${cfg.hand === 'left'}">왼손</button><button data-hand="right" aria-pressed="${cfg.hand !== 'left'}">오른손</button></div>
+<p class="note">${cfg.mode === 'gesture' ? GESTURE_HELP + '. 왼쪽으로 밀어도 다음입니다. 손 설정은 메뉴 버튼 위치를 정합니다.' : '손 설정에 따라 가장 자주 누르는 다음 버튼이 그 손 쪽에 크게 놓입니다.'}</p>
 <h4>보기</h4>
 <label class="tog">나머지 문장 흐리게<input type="checkbox" id="cdim" ${cfg.dim ? 'checked' : ''}></label>
 <label class="tog">현재 문장 아래 자 선<input type="checkbox" id="cruler" ${cfg.ruler ? 'checked' : ''}></label>
@@ -350,7 +390,7 @@ textarea{width:100%;min-height:90px;font:13px ui-monospace,monospace;margin-top:
     $('sheet').hidden = false; pin();
   }
   const closeMenu = () => { $('sheet').hidden = true; pin(); };
-  $('more').onclick = () => $('sheet').hidden ? openMenu() : closeMenu();
+  $('more').onclick = $('pill').onclick = () => $('sheet').hidden ? openMenu() : closeMenu();
   const onOutside = e => { if (!$('sheet').hidden && !e.composedPath().includes(host)) closeMenu(); };
   document.addEventListener('pointerdown', onOutside, true);
   $('sheet').addEventListener('click', e => {
@@ -367,6 +407,13 @@ textarea{width:100%;min-height:90px;font:13px ui-monospace,monospace;margin-top:
       } catch { msg('백업 형식이 올바르지 않습니다.'); }
     }
     if (t.id === 'cclose') close();
+    if (t.dataset.mode) {
+      cfg.mode = t.dataset.mode; saveCfg(); applyMode();
+      if (cfg.mode === 'gesture') { closeMenu(); gestureHint(); } else openMenu();
+      return;
+    }
+    if (t.dataset.hand) { cfg.hand = t.dataset.hand; saveCfg(); applyMode(); openMenu(); return; }
+    if (t.id === 'cstreak') { streak = !streak; if (streak) mark(idx, true); ui(); closeMenu(); return; }
     if (t.id === 'cx') closeMenu();
   });
   $('sheet').addEventListener('change', e => {
@@ -380,28 +427,97 @@ textarea{width:100%;min-height:90px;font:13px ui-monospace,monospace;margin-top:
   const onKey = e => {
     if (e.metaKey || e.ctrlKey || e.altKey || /INPUT|TEXTAREA|SELECT/.test((e.composedPath()[0] || {}).tagName || '')) return;
     if (!$('sheet').hidden) { if (e.key === 'Escape') closeMenu(); return; }
-    if (e.key === 'ArrowDown' || e.key === 'j') { e.preventDefault(); step(1); }
-    else if (e.key === 'ArrowUp' || e.key === 'k') { e.preventDefault(); step(-1); }
+    const k = e.key;
+    if (k === 'ArrowDown' || k === 'j' || k === 'PageDown' || (k === ' ' && !e.shiftKey)) { e.preventDefault(); step(1); }
+    else if (k === 'ArrowUp' || k === 'k' || k === 'PageUp' || (k === ' ' && e.shiftKey)) { e.preventDefault(); step(-1); }
     else if (e.key === 'h') { e.preventDefault(); mark(idx, !data.hl[units[idx].key]); }
   };
   addEventListener('keydown', onKey, true);
+
+  /* 제스처 모드: 탭 = 다음, 오른쪽으로 밀기 = 이전(왼쪽으로 밀기 = 다음), 길게 누르기 = 형광펜
+     가로로 끄는 동안 브라우저가 화면을 끌어가면 포인터 이벤트는 취소되므로 터치 이벤트로 판정한다. */
+  const INTERACTIVE = 'a,button,input,textarea,select,label,summary,video,audio,[contenteditable],[role=button],.ltx_note_mark';
+  let ts = null, gLp = 0, gLpFired = false, lastUserScroll = 0;
+  const gestureOn = () => cfg.mode === 'gesture' && host.style.display !== 'none' && $('sheet').hidden;
+  const hScrollable = el => {
+    for (let n = el; n && n !== document.body; n = n.parentElement) {
+      if (n.scrollWidth > n.clientWidth + 2 && /auto|scroll/.test(getComputedStyle(n).overflowX)) return true;
+    }
+    return false;
+  };
+  const onScroll = () => { if (Date.now() > lastScroll) lastUserScroll = Date.now(); };
+  const onTS = e => {
+    clearTimeout(gLp); ts = null; gLpFired = false;
+    if (!gestureOn() || e.touches.length > 1 || e.composedPath().includes(host)) return;
+    const t = e.touches[0], el = e.target.nodeType === 1 ? e.target : e.target.parentElement;
+    // 가장자리 판정은 손가락이 닿은 순간의 화면 좌표로 한다
+    ts = { x: t.clientX, y: t.clientY, sx: t.clientX - (vv ? vv.offsetLeft : 0), w: vv ? vv.width : innerWidth, at: Date.now(), sy: scrollY, moved: false,
+      link: !!(el && el.closest(INTERACTIVE)), hs: !!el && hScrollable(el), fling: Date.now() - lastUserScroll < 150 };
+    if (ts.link) return;
+    gLp = setTimeout(() => {
+      if (!ts || ts.moved) return;
+      gLpFired = true;
+      if (streak) { streak = false; ui(); toast('연속 칠하기를 멈췄습니다.'); }
+      else mark(idx, !data.hl[units[idx].key]);
+      navigator.vibrate && navigator.vibrate(20);
+    }, 500);
+  };
+  const onTM = e => {
+    if (!ts) return;
+    const t = e.touches[0];
+    if (Math.hypot(t.clientX - ts.x, t.clientY - ts.y) > 10) { ts.moved = true; clearTimeout(gLp); }
+  };
+  const onTE = e => {
+    clearTimeout(gLp);
+    const s = ts; ts = null;
+    if (!s || gLpFired || s.link) return;
+    const t = e.changedTouches[0], dx = t.clientX - s.x, dy = t.clientY - s.y, dt = Date.now() - s.at;
+    if (!s.moved) {
+      // 스크롤을 멈추려고 누른 탭은 넘기지 않는다
+      if (dt < 500 && !s.fling && Math.abs(scrollY - s.sy) < 2) step(1);
+      return;
+    }
+    // 화면 가장자리(시스템 뒤로 가기 영역)와 가로 스크롤 영역에서 시작한 밀기는 무시
+    if (Math.abs(dx) > 60 && Math.abs(dy) < Math.abs(dx) * 0.5 && dt < 700 && !s.hs && s.sx > 24 && s.sx < s.w - 24) step(dx > 0 ? -1 : 1);
+  };
+  const onTC = () => { clearTimeout(gLp); ts = null; };
+  const onCtx = e => { if (cfg.mode === 'gesture' && art.contains(e.target)) e.preventDefault(); };
+  // PC에서 제스처 모드를 쓸 때: 마우스 클릭 = 다음
+  const onClick = e => {
+    if (!gestureOn() || e.pointerType !== 'mouse' || e.composedPath().includes(host)) return;
+    if (e.target.closest && e.target.closest(INTERACTIVE)) return;
+    if (String(getSelection() || '')) return;
+    step(1);
+  };
+  addEventListener('scroll', onScroll, { passive: true });
+  addEventListener('touchstart', onTS, { passive: true, capture: true });
+  addEventListener('touchmove', onTM, { passive: true, capture: true });
+  addEventListener('touchend', onTE, { capture: true });
+  addEventListener('touchcancel', onTC, { capture: true });
+  addEventListener('contextmenu', onCtx, true);
+  addEventListener('click', onClick, true);
   const ro = new ResizeObserver(() => placeRuler()); ro.observe(art);
   addEventListener('resize', placeRuler);
 
   function close() {
     removeEventListener('keydown', onKey, true); removeEventListener('resize', placeRuler); ro.disconnect();
+    removeEventListener('scroll', onScroll); removeEventListener('touchstart', onTS, true); removeEventListener('touchmove', onTM, true);
+    removeEventListener('touchend', onTE, true); removeEventListener('touchcancel', onTC, true);
+    removeEventListener('contextmenu', onCtx, true); removeEventListener('click', onClick, true);
     document.removeEventListener('pointerdown', onOutside, true);
     hostRo.disconnect();
     if (vv) { vv.removeEventListener('resize', pin); vv.removeEventListener('scroll', pin); }
     CSS.highlights.delete('pr-cur'); for (const c in COLORS) CSS.highlights.delete('pr-' + c);
     document.querySelectorAll('.pr-cur,.pr-hy,.pr-hg,.pr-hp').forEach(e => e.classList.remove('pr-cur', 'pr-hy', 'pr-hg', 'pr-hp'));
-    document.documentElement.classList.remove('pr-on', 'pr-dim');
+    document.documentElement.classList.remove('pr-on', 'pr-dim', 'pr-gesture');
     host.remove(); ruler.remove(); css.remove();
     delete window.__pr;
   }
   window.__pr = { toggle() { const hide = host.style.display !== 'none'; host.style.display = ruler.style.display = hide ? 'none' : ''; if (!hide) { pin(); placeRuler(); } }, close, units };
 
   document.documentElement.classList.toggle('pr-dim', cfg.dim);
+  applyMode();
+  if (cfg.mode === 'gesture' && !cfg.hinted) gestureHint();
   paint();
   go(resumed ? idx : firstVisible(), true);
 })();
