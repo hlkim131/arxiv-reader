@@ -22,7 +22,8 @@
     get(k, d) { try { const v = localStorage.getItem('pr:' + k); return v ? JSON.parse(v) : d; } catch { return d; } },
     set(k, v) { try { localStorage.setItem('pr:' + k, JSON.stringify(v)); } catch {} },
   };
-  const cfg = Object.assign({ dim: false, ruler: true, color: 'y' }, LS.get('cfg', {}));
+  // scroll: 'edge' = 현재 문장이 읽기 영역을 벗어날 때만 스크롤(종이는 두고 자가 내려가는 방식), 'each' = 매 문장 같은 높이로
+  const cfg = Object.assign({ dim: false, ruler: true, color: 'y', scroll: 'edge' }, LS.get('cfg', {}));
   const data = Object.assign({ pos: null, hl: {} }, LS.get('doc:' + pid, {}));
   const save = () => LS.set('doc:' + pid, data);
   const saveCfg = () => LS.set('cfg', cfg);
@@ -148,7 +149,33 @@ html.pr-on body{padding-bottom:110px!important}
   /* ---------- 이동 ---------- */
   let idx = Math.max(0, units.findIndex(u => u.key === data.pos));
   const resumed = data.pos != null && units.some(u => u.key === data.pos);
-  let streak = false, lastScroll = 0;
+  let streak = false, lastScroll = 0, anim = 0;
+  // 문장을 보이게 하려면 얼마나 스크롤해야 하는지 (0이면 그대로 둔다)
+  function scrollDelta(u) {
+    const r = rectOf(u), v = view(), room = v.h - barH();
+    const tall = r.height > room * 0.65;
+    if (cfg.scroll === 'each') return tall ? r.top - v.top - 16 : r.top - v.top - room * 0.28;
+    const zoneTop = v.top + 8, zoneBottom = v.top + room * 0.8;
+    if (r.top >= zoneTop && r.bottom <= zoneBottom) return 0;
+    if (tall) return r.top - v.top - 16;
+    // 아래로 벗어나면 이 문장을 화면 위쪽(15%)에, 위로 벗어나면 읽기 영역 아래쪽에 둔다.
+    // 아래로 넘길 때는 바로 앞 문장이 화면 위에 남아 읽던 자리의 기준이 된다.
+    return r.top >= zoneTop ? r.top - (v.top + room * 0.15) : r.bottom - zoneBottom;
+  }
+  // 짧은 스크롤 애니메이션. 페이지 CSS의 scroll-behavior와 무관하게 동작하도록 직접 프레임을 그린다.
+  function animateBy(dy) {
+    cancelAnimationFrame(anim);
+    const from = scrollY, to = Math.max(0, from + dy), dur = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 220;
+    lastScroll = Date.now() + dur;
+    if (!dur) { scrollTo({ top: to, behavior: 'instant' }); return; }
+    const t0 = performance.now(), ease = t => 1 - (1 - t) ** 3;
+    const frame = now => {
+      const t = Math.min(1, (now - t0) / dur);
+      scrollTo({ top: from + (to - from) * ease(t), behavior: 'instant' });
+      if (t < 1) anim = requestAnimationFrame(frame);
+    };
+    anim = requestAnimationFrame(frame);
+  }
   const rectOf = u => (u.el || u.r).getBoundingClientRect();
   const barH = () => host.getBoundingClientRect().height || 90;
   // 모바일에서 넓은 수식·표 때문에 레이아웃 뷰포트가 화면보다 커질 수 있어, 실제로 보이는 영역(visualViewport)을 기준으로 삼는다
@@ -171,19 +198,14 @@ html.pr-on body{padding-bottom:110px!important}
     if (u.r) h.add(u.r); else u.el.classList.add('pr-cur');
     CSS.highlights.set('pr-cur', h);
     if (streak && !data.hl[u.key]) { data.hl[u.key] = { c: cfg.color, t: textOf(u).slice(0, 80) }; paint(); }
-    if (scroll) {
-      lastScroll = Date.now();
-      const r = rectOf(u), v = view(), room = v.h - barH();
-      const y = r.height > room * 0.6 ? r.top - v.top - 16 : r.top - v.top - room * 0.28;
-      scrollTo({ top: scrollY + y, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
-    }
+    if (scroll) { const dy = scrollDelta(u); if (dy) animateBy(dy); }
     data.pos = u.key; save();
     placeRuler(); ui();
   }
   // 현재 문장이 화면 밖이면(손으로 스크롤한 경우) 화면에 보이는 첫 문장에서 다시 시작.
-  // 자동 스크롤이 진행 중일 때(직후 1초)는 판정하지 않는다.
+  // 자동 스크롤이 진행 중이거나 막 끝났을 때는 판정하지 않는다.
   function offscreen() {
-    if (Date.now() - lastScroll < 1000) return false;
+    if (Date.now() - lastScroll < 300) return false;
     const r = rectOf(units[idx]), v = view();
     return r.bottom < v.top || r.top > v.top + v.h - barH();
   }
@@ -313,6 +335,8 @@ textarea{width:100%;min-height:90px;font:13px ui-monospace,monospace;margin-top:
 <h4>보기</h4>
 <label class="tog">나머지 문장 흐리게<input type="checkbox" id="cdim" ${cfg.dim ? 'checked' : ''}></label>
 <label class="tog">현재 문장 아래 자 선<input type="checkbox" id="cruler" ${cfg.ruler ? 'checked' : ''}></label>
+<label class="tog">매 문장마다 화면 스크롤<input type="checkbox" id="ceach" ${cfg.scroll === 'each' ? 'checked' : ''}></label>
+<p class="note">끄면(기본) 화면은 그대로 두고 자만 내려가다가, 화면 아래에 닿을 때만 한 번에 넘깁니다.</p>
 <h4>칠한 문장 ${list.length}개</h4>
 <div class="acts"><button id="cmd">마크다운 복사</button><button id="cbak">백업 복사</button></div>
 <div>${list.map(([u, i]) => `<button class="li" data-i="${i}"><small><span class="dot" style="background:${COLORS[data.hl[u.key].c][1]}"></span>${esc(u.h)}</small>${esc(textOf(u))}</button>`).join('') || '<p class="note">아직 칠한 문장이 없습니다.</p>'}</div>
@@ -346,6 +370,7 @@ textarea{width:100%;min-height:90px;font:13px ui-monospace,monospace;margin-top:
   $('sheet').addEventListener('change', e => {
     if (e.target.id === 'cdim') { cfg.dim = e.target.checked; document.documentElement.classList.toggle('pr-dim', cfg.dim); }
     if (e.target.id === 'cruler') { cfg.ruler = e.target.checked; placeRuler(); }
+    if (e.target.id === 'ceach') cfg.scroll = e.target.checked ? 'each' : 'edge';
     saveCfg();
   });
 
