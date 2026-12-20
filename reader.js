@@ -147,7 +147,8 @@ html.pr-on body{padding-bottom:110px!important}
 
   /* ---------- 이동 ---------- */
   let idx = Math.max(0, units.findIndex(u => u.key === data.pos));
-  let streak = false;
+  const resumed = data.pos != null && units.some(u => u.key === data.pos);
+  let streak = false, lastScroll = 0;
   const rectOf = u => (u.el || u.r).getBoundingClientRect();
   const barH = () => host.getBoundingClientRect().height || 90;
   // 모바일에서 넓은 수식·표 때문에 레이아웃 뷰포트가 화면보다 커질 수 있어, 실제로 보이는 영역(visualViewport)을 기준으로 삼는다
@@ -171,6 +172,7 @@ html.pr-on body{padding-bottom:110px!important}
     CSS.highlights.set('pr-cur', h);
     if (streak && !data.hl[u.key]) { data.hl[u.key] = { c: cfg.color, t: textOf(u).slice(0, 80) }; paint(); }
     if (scroll) {
+      lastScroll = Date.now();
       const r = rectOf(u), v = view(), room = v.h - barH();
       const y = r.height > room * 0.6 ? r.top - v.top - 16 : r.top - v.top - room * 0.28;
       scrollTo({ top: scrollY + y, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
@@ -178,12 +180,23 @@ html.pr-on body{padding-bottom:110px!important}
     data.pos = u.key; save();
     placeRuler(); ui();
   }
-  // 현재 문장이 화면 밖이면(손으로 스크롤한 경우) 화면에 보이는 첫 문장에서 다시 시작
-  function offscreen() { const r = rectOf(units[idx]), v = view(); return r.bottom < v.top || r.top > v.top + v.h - barH(); }
+  // 현재 문장이 화면 밖이면(손으로 스크롤한 경우) 화면에 보이는 첫 문장에서 다시 시작.
+  // 자동 스크롤이 진행 중일 때(직후 1초)는 판정하지 않는다.
+  function offscreen() {
+    if (Date.now() - lastScroll < 1000) return false;
+    const r = rectOf(units[idx]), v = view();
+    return r.bottom < v.top || r.top > v.top + v.h - barH();
+  }
+  // 화면 안에 윗부분이 보이는 첫 문장. 없으면 화면 아래로 이어지는 첫 문장.
   function firstVisible() {
-    const top = view().top + 40;
-    for (let i = 0; i < units.length; i++) { const r = rectOf(units[i]); if (r.top >= top && r.height) return i; }
-    return idx;
+    const v = view(), top = v.top + 8, bottom = v.top + v.h - barH();
+    let after = -1;
+    for (let i = 0; i < units.length; i++) {
+      const r = rectOf(units[i]); if (!r.height) continue;
+      if (r.top >= top && r.top < bottom) return i;
+      if (after < 0 && r.top >= bottom) after = i;
+    }
+    return after >= 0 ? after : idx;
   }
   const step = d => { if (offscreen()) go(firstVisible()); else go(idx + d); };
 
@@ -248,6 +261,7 @@ textarea{width:100%;min-height:90px;font:13px ui-monospace,monospace;margin-top:
   }
   pin();
   if (vv) { vv.addEventListener('resize', pin); vv.addEventListener('scroll', pin); }
+  const hostRo = new ResizeObserver(() => pin()); hostRo.observe(host);
   const $ = id => sh.getElementById(id);
   const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -350,6 +364,7 @@ textarea{width:100%;min-height:90px;font:13px ui-monospace,monospace;margin-top:
   function close() {
     removeEventListener('keydown', onKey, true); removeEventListener('resize', placeRuler); ro.disconnect();
     document.removeEventListener('pointerdown', onOutside, true);
+    hostRo.disconnect();
     if (vv) { vv.removeEventListener('resize', pin); vv.removeEventListener('scroll', pin); }
     CSS.highlights.delete('pr-cur'); for (const c in COLORS) CSS.highlights.delete('pr-' + c);
     document.querySelectorAll('.pr-cur,.pr-hy,.pr-hg,.pr-hp').forEach(e => e.classList.remove('pr-cur', 'pr-hy', 'pr-hg', 'pr-hp'));
@@ -361,5 +376,5 @@ textarea{width:100%;min-height:90px;font:13px ui-monospace,monospace;margin-top:
 
   document.documentElement.classList.toggle('pr-dim', cfg.dim);
   paint();
-  go(idx, data.pos != null);
+  go(resumed ? idx : firstVisible(), true);
 })();
