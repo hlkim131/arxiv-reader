@@ -1,0 +1,20 @@
+# arxiv-reader
+
+arXiv HTML 논문(`arxiv.org/html/…`)을 한 문장씩 짚어 가며 읽고 형광펜을 칠하는 북마클릿. Android Chrome에서 쓰려고 만들었다.
+
+- 원문 페이지의 스타일과 DOM은 바꾸지 않는다. 문장은 `Range`로 다루고, 칠하기는 [CSS Custom Highlight API](https://developer.mozilla.org/en-US/docs/Web/API/CSS_Custom_Highlight_API)로 한다. 컨트롤러는 Shadow DOM 안에 둔다.
+- 하단 컨트롤러: 이전 · 형광펜(탭: 현재 문장, 길게: 연속 칠하기) · 다음 · 메뉴(색, 흐리게, 자 선, 목록, 마크다운/백업 복사, 복원).
+- 읽던 위치와 칠한 문장은 arxiv.org의 localStorage에 논문 버전별로 저장한다.
+
+## 구조
+
+| 파일 | 역할 |
+|---|---|
+| `reader.js` | 리더 본체 소스 |
+| `loader.js` | 북마클릿 로더. Android Chrome 북마크 URL은 5,000자까지만 받으므로, 본체는 `dist/reader.min.js`를 GitHub raw에서 받아 실행한다. 받아 둔 코드로 먼저 실행하고 최신본은 다음 실행에 쓴다. |
+| `build.mjs` | `node build.mjs` → `dist/reader.min.js`, `dist/bookmarklet.txt`, `install/index.html` |
+| `install.template.html` | 설치 안내 페이지 템플릿 |
+
+## 설치
+
+`dist/bookmarklet.txt`의 내용을 북마크 URL로 저장하고(이름 예: `rd`), arXiv HTML 논문 페이지의 주소창에 이름을 입력해 북마크 제안을 눌러 실행한다. Android Chrome은 북마크 목록에서 눌러서는 실행되지 않는다.

@@ -1,0 +1,365 @@
+// arXiv HTML 논문 위에서 동작하는 문장 단위 리더 (북마클릿)
+// 원문 DOM은 바꾸지 않는다: 문장 = Range, 칠하기 = CSS Custom Highlight API, 컨트롤러 = Shadow DOM
+(() => {
+  if (window.__pr) { window.__pr.toggle(); return; }
+  const VERSION = typeof __VERSION__ === 'string' ? __VERSION__ : 'dev';
+  const art = document.querySelector('article.ltx_document');
+  if (!art) { alert('arXiv HTML 논문 페이지(arxiv.org/html/…)에서 실행하세요.'); return; }
+  if (!(window.CSS && CSS.highlights && window.Highlight && Intl.Segmenter)) {
+    alert('이 브라우저는 문장 하이라이트를 지원하지 않습니다. Chrome을 최신 버전으로 업데이트하세요.'); return;
+  }
+
+  /* ---------- 저장 ---------- */
+  const pid = (() => {
+    const m = location.pathname.match(/\/html\/(\d{4}\.\d{4,5})(v\d+)?/);
+    if (!m) return location.pathname;
+    if (m[2]) return m[1] + m[2];
+    const w = (document.getElementById('watermark-tr') || {}).textContent || '';
+    const v = w.match(/(\d{4}\.\d{4,5}v\d+)/);
+    return v ? v[1] : m[1];
+  })();
+  const LS = {
+    get(k, d) { try { const v = localStorage.getItem('pr:' + k); return v ? JSON.parse(v) : d; } catch { return d; } },
+    set(k, v) { try { localStorage.setItem('pr:' + k, JSON.stringify(v)); } catch {} },
+  };
+  const cfg = Object.assign({ dim: false, ruler: true, color: 'y' }, LS.get('cfg', {}));
+  const data = Object.assign({ pos: null, hl: {} }, LS.get('doc:' + pid, {}));
+  const save = () => LS.set('doc:' + pid, data);
+  const saveCfg = () => LS.set('cfg', cfg);
+  const title = ((art.querySelector('.ltx_title_document') || {}).textContent || document.title).replace(/\s+/g, ' ').trim();
+
+  /* ---------- 문장 분리 (DOM 변경 없음) ---------- */
+  const ATOM = 'math,cite,.ltx_note,img,svg,sup,sub,a,br,.ltx_ref,.ltx_ERROR';
+  const ABBR = /\b(?:e\.g|i\.e|et al|etc|cf|vs|resp|approx|incl|viz|Fig|Figs|Eq|Eqs|Eqn|Sec|Secs|Sect|Tab|Tbl|Ref|Refs|App|Appx|Alg|Thm|Lem|Def|Prop|Cor|Ex|No|Nos|Vol|pp|Ch|Dr|Prof|w\.r\.t|i\.i\.d|a\.k\.a)\.$/i;
+  const seg = new Intl.Segmenter('en', { granularity: 'sentence' });
+  function starts(s) {
+    const out = [];
+    for (const x of seg.segment(s)) {
+      const last = out[out.length - 1], tt = x.segment.trim(), lt = last && last.t.trim();
+      if (last && (!tt || ABBR.test(lt) || /\b[A-Z]\.$/.test(lt) || /^[a-z0-9,;:)\]]/.test(tt) || !/[A-Za-z]/.test(tt))) last.t += x.segment;
+      else out.push({ a: x.index, t: x.segment });
+    }
+    return out.filter(p => p.t.trim()).map(p => p.a);
+  }
+  function splitP(p) {
+    const parts = []; let s = '';
+    const walk = n => {
+      for (const c of n.childNodes) {
+        if (c.nodeType === 3) { parts.push({ n: c, a: s.length }); s += c.data.replace(/[\r\n\u2028\u2029\u0085]/g, ' '); }
+        else if (c.nodeType === 1) {
+          if (c.matches(ATOM)) {
+            const t = c.matches('math,svg,img') ? 'M0' : c.matches('.ltx_note,br') ? '' : c.textContent.replace(/\s+/g, ' ');
+            parts.push({ n: c, a: s.length, atom: 1, len: t.length }); s += t;
+          } else walk(c);
+        }
+      }
+    };
+    walk(p);
+    const st = starts(s);
+    if (!st.length) return [];
+    st[0] = 0;
+    const which = pos => { let k = 0; while (k + 1 < st.length && st[k + 1] <= pos) k++; return k; };
+    const sent = st.map(() => ({ b: null, e: null }));
+    const put = (k, b, e) => { if (!sent[k].b) sent[k].b = b; sent[k].e = e; };
+    for (const pt of parts) {
+      if (pt.atom) {
+        const n = pt.n;
+        put(which(pt.len ? pt.a : Math.max(0, pt.a - 1)), r => r.setStartBefore(n), r => r.setEndAfter(n));
+        continue;
+      }
+      const n = pt.n, d = n.data; let i = 0;
+      while (i < d.length) {
+        const k = which(pt.a + i);
+        const next = k + 1 < st.length ? Math.min(d.length, st[k + 1] - pt.a) : d.length;
+        let a = i, b = next;
+        while (a < b && /\s/.test(d[a])) a++;
+        while (b > a && /\s/.test(d[b - 1])) b--;
+        if (b > a) { const A = a, B = b; put(k, r => r.setStart(n, A), r => r.setEnd(n, B)); }
+        i = next;
+      }
+    }
+    return sent.filter(x => x.b).map(x => { const r = document.createRange(); x.b(r); x.e(r); return r; });
+  }
+
+  const BLOCK = 'figure,.ltx_float,.ltx_table,table.ltx_equation,table.ltx_equationgroup,.ltx_listing';
+  const SKIP = '.ltx_bibliography,.ltx_authors,.ltx_note,.ltx_TOC,.ltx_title,nav,.ltx_page_footer';
+  const units = [];
+  art.querySelectorAll('p.ltx_p,' + BLOCK).forEach((el, n) => {
+    if (el.closest(SKIP) || el.parentElement.closest(BLOCK)) return;
+    if (el.matches(BLOCK)) { units.push({ el, key: el.id || 'b' + n }); return; }
+    splitP(el).forEach((r, k) => units.push({ r, key: (el.id || 'p' + n) + '#' + k }));
+  });
+  if (!units.length) { alert('이 페이지에서 문장을 찾지 못했습니다.'); return; }
+  const nodeOf = u => u.el || u.r.startContainer;
+  const heads = [...art.querySelectorAll('h2,h3,h4')].filter(h => !h.closest(SKIP + ',figure') || h.matches('.ltx_title_section,.ltx_title_subsection,.ltx_title_appendix,.ltx_title_subsubsection'));
+  units.forEach(u => {
+    let h = null;
+    for (const x of heads) { if (x.compareDocumentPosition(nodeOf(u)) & Node.DOCUMENT_POSITION_FOLLOWING) h = x; else break; }
+    u.h = h ? h.textContent.replace(/\s+/g, ' ').trim() : '';
+  });
+  const textOf = u => {
+    let src;
+    if (u.el) { src = u.el.querySelector('figcaption') || null; if (!src) return '[수식·표]'; src = src.cloneNode(true); }
+    else { src = document.createElement('div'); src.append(u.r.cloneContents()); }
+    src.querySelectorAll('math').forEach(m => m.replaceWith('$' + (m.getAttribute('alttext') || m.textContent) + '$'));
+    src.querySelectorAll('.ltx_note_outer,annotation').forEach(x => x.remove());
+    return src.textContent.replace(/\s+/g, ' ').replace(/\s+([.,;:])/g, '$1').trim();
+  };
+
+  /* ---------- 스타일 ---------- */
+  const COLORS = { y: ['노랑', 'rgba(255,212,0,.5)'], g: ['초록', 'rgba(60,210,110,.42)'], p: ['분홍', 'rgba(255,92,170,.38)'] };
+  const css = document.createElement('style');
+  css.id = 'pr-style';
+  css.textContent = `
+::highlight(pr-cur){background-color:rgba(66,133,244,.16)}
+${Object.entries(COLORS).map(([c, [, v]]) => `::highlight(pr-${c}){background-color:${v}}`).join('\n')}
+html.pr-dim article.ltx_document{color:#a3a8b0}
+html.pr-dim *::highlight(pr-cur){color:var(--pr-ink,#111)}
+html.pr-dim article.ltx_document :is(${BLOCK}):not(.pr-cur){opacity:.4}
+article.ltx_document .pr-cur{outline:2px solid rgba(66,133,244,.55);outline-offset:4px;border-radius:4px}
+${Object.entries(COLORS).map(([c, [, v]]) => `article.ltx_document .pr-h${c}{box-shadow:-6px 0 0 ${v}}`).join('\n')}
+html.pr-on body{padding-bottom:110px!important}
+#pr-ruler{position:absolute;height:0;border-top:2px solid rgba(26,115,232,.85);pointer-events:none;z-index:2147483000;transition:top .15s ease}
+@media(prefers-reduced-motion:reduce){#pr-ruler{transition:none}}`;
+  document.head.append(css);
+  const ruler = document.createElement('div'); ruler.id = 'pr-ruler'; document.body.append(ruler);
+  document.documentElement.classList.add('pr-on');
+
+  /* ---------- 칠하기 ---------- */
+  function paint() {
+    for (const c in COLORS) {
+      const h = new Highlight(); h.priority = 1;
+      units.forEach(u => { const m = data.hl[u.key]; if (m && m.c === c && u.r) h.add(u.r); });
+      CSS.highlights.set('pr-' + c, h);
+    }
+    units.forEach(u => {
+      if (!u.el) return;
+      u.el.classList.remove('pr-hy', 'pr-hg', 'pr-hp');
+      const m = data.hl[u.key]; if (m) u.el.classList.add('pr-h' + m.c);
+    });
+  }
+  function mark(i, on) {
+    const u = units[i];
+    if (on) data.hl[u.key] = { c: cfg.color, t: textOf(u).slice(0, 80) };
+    else delete data.hl[u.key];
+    save(); paint(); ui();
+  }
+
+  /* ---------- 이동 ---------- */
+  let idx = Math.max(0, units.findIndex(u => u.key === data.pos));
+  let streak = false;
+  const rectOf = u => (u.el || u.r).getBoundingClientRect();
+  const barH = () => host.getBoundingClientRect().height || 90;
+  // 모바일에서 넓은 수식·표 때문에 레이아웃 뷰포트가 화면보다 커질 수 있어, 실제로 보이는 영역(visualViewport)을 기준으로 삼는다
+  const vv = window.visualViewport;
+  const view = () => vv ? { top: vv.offsetTop, h: vv.height } : { top: 0, h: innerHeight };
+  function placeRuler() {
+    const u = units[idx];
+    if (!cfg.ruler || !u) { ruler.style.display = 'none'; return; }
+    const rs = [...(u.el ? [u.el.getBoundingClientRect()] : u.r.getClientRects())].filter(r => r.width);
+    if (!rs.length) { ruler.style.display = 'none'; return; }
+    const last = rs[rs.length - 1], a = art.getBoundingClientRect();
+    Object.assign(ruler.style, { display: 'block', top: (last.bottom + scrollY + 3) + 'px', left: (a.left + scrollX) + 'px', width: a.width + 'px' });
+  }
+  function go(i, scroll = true) {
+    idx = Math.max(0, Math.min(units.length - 1, i));
+    const u = units[idx];
+    document.documentElement.style.setProperty('--pr-ink', getComputedStyle(art).color);
+    document.querySelectorAll('.pr-cur').forEach(e => e.classList.remove('pr-cur'));
+    const h = new Highlight(); h.priority = 0;
+    if (u.r) h.add(u.r); else u.el.classList.add('pr-cur');
+    CSS.highlights.set('pr-cur', h);
+    if (streak && !data.hl[u.key]) { data.hl[u.key] = { c: cfg.color, t: textOf(u).slice(0, 80) }; paint(); }
+    if (scroll) {
+      const r = rectOf(u), v = view(), room = v.h - barH();
+      const y = r.height > room * 0.6 ? r.top - v.top - 16 : r.top - v.top - room * 0.28;
+      scrollTo({ top: scrollY + y, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    }
+    data.pos = u.key; save();
+    placeRuler(); ui();
+  }
+  // 현재 문장이 화면 밖이면(손으로 스크롤한 경우) 화면에 보이는 첫 문장에서 다시 시작
+  function offscreen() { const r = rectOf(units[idx]), v = view(); return r.bottom < v.top || r.top > v.top + v.h - barH(); }
+  function firstVisible() {
+    const top = view().top + 40;
+    for (let i = 0; i < units.length; i++) { const r = rectOf(units[i]); if (r.top >= top && r.height) return i; }
+    return idx;
+  }
+  const step = d => { if (offscreen()) go(firstVisible()); else go(idx + d); };
+
+  /* ---------- 컨트롤러 (Shadow DOM) ---------- */
+  const host = document.createElement('div');
+  host.id = 'pr-host';
+  host.style.cssText = 'position:fixed;left:0;top:0;transform-origin:0 0;z-index:2147483001';
+  const sh = host.attachShadow({ mode: 'open' });
+  sh.innerHTML = `<style>
+:host{all:initial}
+*{box-sizing:border-box;font-family:system-ui,-apple-system,"Noto Sans KR",sans-serif}
+.wrap{background:#fff;color:#1f1f1f;border-top:1px solid #dadce0;box-shadow:0 -4px 18px rgba(0,0,0,.08);padding:8px 10px calc(8px + env(safe-area-inset-bottom,0px))}
+@media(prefers-color-scheme:dark){.wrap{background:#202124;color:#e8eaed;border-color:#3c4043}.sheet{background:#202124!important;color:#e8eaed}button{background:#303134!important;color:#e8eaed!important;border-color:#5f6368!important}button.pri{background:#8ab4f8!important;color:#202124!important}.li{border-color:#3c4043!important}}
+.info{font-size:12px;color:#5f6368;text-align:center;margin-bottom:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row{display:grid;grid-template-columns:1fr 1.3fr 1.5fr 48px;gap:8px;max-width:640px;margin:auto}
+button{height:52px;border-radius:12px;border:1px solid #dadce0;background:#f8f9fa;color:#1f1f1f;font-size:16px;font-weight:600;display:flex;align-items:center;justify-content:center;gap:8px;cursor:pointer;-webkit-tap-highlight-color:transparent;touch-action:manipulation;user-select:none;-webkit-user-select:none}
+button:focus-visible{outline:3px solid #1a73e8;outline-offset:2px}
+button.pri{background:#1a73e8;color:#fff;border-color:#1a73e8}
+.dot{width:16px;height:16px;border-radius:50%;flex:none;border:1px solid rgba(0,0,0,.2)}
+#mk.on{border-width:2px}
+#mk.streak{animation:pulse 1.2s ease-in-out infinite}
+@keyframes pulse{50%{filter:brightness(.88)}}
+@media(prefers-reduced-motion:reduce){#mk.streak{animation:none}}
+.sheet{max-height:var(--mh,70vh);overflow:auto;overscroll-behavior:contain;background:#fff;color:#1f1f1f;border-radius:16px 16px 0 0;border-top:1px solid #dadce0;box-shadow:0 -8px 24px rgba(0,0,0,.18);padding:16px 16px 12px}
+.sheet .x{float:right;width:44px;height:44px}
+.sheet h3{margin:4px 0 10px;font-size:17px}
+.sheet h4{margin:18px 0 8px;font-size:14px;color:#5f6368;font-weight:600}
+.chips{display:flex;gap:8px;flex-wrap:wrap}
+.chips button{height:44px;padding:0 14px;font-weight:500}
+.chips button[aria-pressed=true]{border:2px solid #1a73e8}
+.tog{display:flex;align-items:center;justify-content:space-between;min-height:44px;font-size:15px}
+.tog input{width:22px;height:22px}
+.acts{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.acts button{height:46px;font-size:15px;font-weight:500}
+.li{display:block;width:100%;height:auto;min-height:44px;text-align:left;padding:10px 4px;border:0!important;border-bottom:1px solid #eee!important;background:none!important;border-radius:0;font-weight:400;font-size:14px;line-height:1.45}
+.li small{display:block;color:#5f6368;font-size:12px}
+.li .dot{display:inline-block;width:10px;height:10px;margin-right:6px;vertical-align:middle}
+textarea{width:100%;min-height:90px;font:13px ui-monospace,monospace;margin-top:6px;border-radius:8px;border:1px solid #dadce0;padding:8px}
+.note{font-size:13px;color:#5f6368;margin:6px 0 0}
+.msg{font-size:13px;color:#188038;min-height:18px;margin-top:6px}
+[hidden]{display:none!important}
+</style>
+<div class="sheet" id="sheet" hidden role="dialog" aria-label="리더 메뉴"></div>
+<div class="wrap">
+  <div class="info" id="info"></div>
+  <div class="row">
+    <button id="prev" aria-label="이전 문장">‹ 이전</button>
+    <button id="mk" aria-label="형광펜"><span class="dot" id="mkdot"></span><span id="mkt">형광펜</span></button>
+    <button id="next" class="pri" aria-label="다음 문장">다음 ›</button>
+    <button id="more" aria-label="메뉴">⋯</button>
+  </div>
+</div>
+`;
+  document.body.append(host);
+  function pin() {
+    if (!vv) { Object.assign(host.style, { top: 'auto', bottom: '0', width: '100%' }); return; }
+    const s = vv.scale || 1;
+    host.style.width = (vv.width * s) + 'px';
+    host.style.setProperty('--mh', Math.round(vv.height * s * 0.7) + 'px');
+    const h = host.offsetHeight;
+    host.style.transform = `translate(${vv.offsetLeft}px,${vv.offsetTop + vv.height - h / s}px) scale(${1 / s})`;
+  }
+  pin();
+  if (vv) { vv.addEventListener('resize', pin); vv.addEventListener('scroll', pin); }
+  const $ = id => sh.getElementById(id);
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+  function ui() {
+    const u = units[idx], m = data.hl[u.key];
+    $('info').textContent = `${idx + 1} / ${units.length}${u.h ? ' · ' + u.h : ''}`;
+    $('mkdot').style.background = COLORS[cfg.color][1];
+    $('mk').classList.toggle('on', !!m);
+    $('mk').classList.toggle('streak', streak);
+    $('mkt').textContent = streak ? '칠하는 중' : m ? '지우기' : '형광펜';
+  }
+
+  // 형광펜: 탭 = 현재 문장 칠하기/지우기, 길게 누름 = 연속 칠하기 켜기/끄기
+  let lp = null, lpFired = false;
+  $('mk').addEventListener('pointerdown', () => {
+    lpFired = false;
+    lp = setTimeout(() => { lpFired = true; streak = !streak; if (streak) mark(idx, true); ui(); navigator.vibrate && navigator.vibrate(20); }, 500);
+  });
+  ['pointerup', 'pointerleave', 'pointercancel'].forEach(t => $('mk').addEventListener(t, () => clearTimeout(lp)));
+  $('mk').addEventListener('contextmenu', e => e.preventDefault());
+  $('mk').addEventListener('click', () => {
+    if (lpFired) { lpFired = false; return; }
+    if (streak) { streak = false; ui(); return; }
+    mark(idx, !data.hl[units[idx].key]);
+  });
+  $('prev').onclick = () => step(-1);
+  $('next').onclick = () => step(1);
+
+  /* 메뉴 */
+  function hlMd() {
+    let out = `# ${title}\n\narXiv ${pid} — ${location.origin}/abs/${pid}\n`, sec = null;
+    units.forEach(u => {
+      const m = data.hl[u.key]; if (!m) return;
+      if (u.h !== sec) { sec = u.h; out += `\n## ${sec || '(앞부분)'}\n`; }
+      out += `\n> ${textOf(u)} \`${COLORS[m.c][0]}\`\n`;
+    });
+    return out;
+  }
+  async function copy(text, btn) {
+    try { await navigator.clipboard.writeText(text); msg('복사했습니다.'); }
+    catch { msg('복사할 수 없습니다. 브라우저 권한을 확인하세요.'); }
+  }
+  const msg = t => { const m = sh.getElementById('msg'); if (m) m.textContent = t; };
+  function openMenu() {
+    const list = units.map((u, i) => [u, i]).filter(([u]) => data.hl[u.key]);
+    $('sheet').innerHTML = `<button class="x" id="cx" aria-label="메뉴 닫기">✕</button><h3>형광펜 색</h3>
+<div class="chips">${Object.entries(COLORS).map(([c, [n, v]]) => `<button data-c="${c}" aria-pressed="${cfg.color === c}"><span class="dot" style="background:${v}"></span>${n}</button>`).join('')}</div>
+<p class="note">형광펜 버튼을 탭하면 현재 문장을 칠하거나 지웁니다. 길게 누르면 연속 칠하기가 켜져서, 다음으로 넘어가는 문장이 모두 칠해집니다. 다시 탭하면 멈춥니다.</p>
+<h4>보기</h4>
+<label class="tog">나머지 문장 흐리게<input type="checkbox" id="cdim" ${cfg.dim ? 'checked' : ''}></label>
+<label class="tog">현재 문장 아래 자 선<input type="checkbox" id="cruler" ${cfg.ruler ? 'checked' : ''}></label>
+<h4>칠한 문장 ${list.length}개</h4>
+<div class="acts"><button id="cmd">마크다운 복사</button><button id="cbak">백업 복사</button></div>
+<div>${list.map(([u, i]) => `<button class="li" data-i="${i}"><small><span class="dot" style="background:${COLORS[data.hl[u.key].c][1]}"></span>${esc(u.h)}</small>${esc(textOf(u))}</button>`).join('') || '<p class="note">아직 칠한 문장이 없습니다.</p>'}</div>
+<h4>백업 복원</h4>
+<textarea id="restore" placeholder="백업 복사로 얻은 내용을 붙여넣으세요"></textarea>
+<div class="acts" style="margin-top:8px"><button id="crest">복원</button><button id="cclose">리더 끄기</button></div>
+<div class="msg" id="msg" role="status"></div>
+<p class="note">리더 버전 ${VERSION}</p>`;
+    $('sheet').hidden = false; pin();
+  }
+  const closeMenu = () => { $('sheet').hidden = true; pin(); };
+  $('more').onclick = () => $('sheet').hidden ? openMenu() : closeMenu();
+  const onOutside = e => { if (!$('sheet').hidden && !e.composedPath().includes(host)) closeMenu(); };
+  document.addEventListener('pointerdown', onOutside, true);
+  $('sheet').addEventListener('click', e => {
+    const t = e.target.closest('button'); if (!t) return;
+    if (t.dataset.c) { cfg.color = t.dataset.c; saveCfg(); ui(); openMenu(); return; }
+    if (t.dataset.i) { closeMenu(); go(+t.dataset.i); return; }
+    if (t.id === 'cmd') copy(hlMd());
+    if (t.id === 'cbak') copy(JSON.stringify({ paper: pid, hl: data.hl }));
+    if (t.id === 'crest') {
+      try {
+        const j = JSON.parse($('restore').value);
+        if (j.paper && j.paper !== pid && !confirm(`다른 논문(${j.paper})의 백업입니다. 그래도 복원할까요?`)) return;
+        Object.assign(data.hl, j.hl || {}); save(); paint(); ui(); openMenu(); msg('복원했습니다.');
+      } catch { msg('백업 형식이 올바르지 않습니다.'); }
+    }
+    if (t.id === 'cclose') close();
+    if (t.id === 'cx') closeMenu();
+  });
+  $('sheet').addEventListener('change', e => {
+    if (e.target.id === 'cdim') { cfg.dim = e.target.checked; document.documentElement.classList.toggle('pr-dim', cfg.dim); }
+    if (e.target.id === 'cruler') { cfg.ruler = e.target.checked; placeRuler(); }
+    saveCfg();
+  });
+
+  /* 키보드 (PC) */
+  const onKey = e => {
+    if (e.metaKey || e.ctrlKey || e.altKey || /INPUT|TEXTAREA|SELECT/.test((e.composedPath()[0] || {}).tagName || '')) return;
+    if (!$('sheet').hidden) { if (e.key === 'Escape') closeMenu(); return; }
+    if (e.key === 'ArrowDown' || e.key === 'j') { e.preventDefault(); step(1); }
+    else if (e.key === 'ArrowUp' || e.key === 'k') { e.preventDefault(); step(-1); }
+    else if (e.key === 'h') { e.preventDefault(); mark(idx, !data.hl[units[idx].key]); }
+  };
+  addEventListener('keydown', onKey, true);
+  const ro = new ResizeObserver(() => placeRuler()); ro.observe(art);
+  addEventListener('resize', placeRuler);
+
+  function close() {
+    removeEventListener('keydown', onKey, true); removeEventListener('resize', placeRuler); ro.disconnect();
+    document.removeEventListener('pointerdown', onOutside, true);
+    if (vv) { vv.removeEventListener('resize', pin); vv.removeEventListener('scroll', pin); }
+    CSS.highlights.delete('pr-cur'); for (const c in COLORS) CSS.highlights.delete('pr-' + c);
+    document.querySelectorAll('.pr-cur,.pr-hy,.pr-hg,.pr-hp').forEach(e => e.classList.remove('pr-cur', 'pr-hy', 'pr-hg', 'pr-hp'));
+    document.documentElement.classList.remove('pr-on', 'pr-dim');
+    host.remove(); ruler.remove(); css.remove();
+    delete window.__pr;
+  }
+  window.__pr = { toggle() { const hide = host.style.display !== 'none'; host.style.display = ruler.style.display = hide ? 'none' : ''; if (!hide) { pin(); placeRuler(); } }, close, units };
+
+  document.documentElement.classList.toggle('pr-dim', cfg.dim);
+  paint();
+  go(idx, data.pos != null);
+})();
