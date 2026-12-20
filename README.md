@@ -3,7 +3,7 @@
 arXiv HTML 논문(`arxiv.org/html/…`)을 한 문장씩 짚어 가며 읽고 형광펜을 칠하는 북마클릿. Android Chrome에서 쓰려고 만들었다.
 
 - 원문 페이지의 스타일과 DOM은 바꾸지 않는다. 문장은 `Range`로 다루고, 칠하기는 [CSS Custom Highlight API](https://developer.mozilla.org/en-US/docs/Web/API/CSS_Custom_Highlight_API)로 한다. 컨트롤러는 Shadow DOM 안에 둔다.
-- 하단 컨트롤러: 이전 · 형광펜(탭: 현재 문장, 길게: 연속 칠하기) · 다음 · 메뉴(색, 흐리게, 자 선, 목록, 마크다운/백업 복사, 복원).
+- 하단 컨트롤러: 이전 · 형광펜(탭: 현재 문장, 길게: 연속 칠하기) · 다음 · 메뉴(색, 흐리게, 자 선(기본 꺼짐), 끝에서만 스크롤(기본)·매 문장 스크롤, 목록, 마크다운/백업 복사, 복원).
 - 읽던 위치와 칠한 문장은 arxiv.org의 localStorage에 논문 버전별로 저장한다.
 
 ## 구조

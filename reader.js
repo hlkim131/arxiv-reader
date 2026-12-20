@@ -23,7 +23,9 @@
     set(k, v) { try { localStorage.setItem('pr:' + k, JSON.stringify(v)); } catch {} },
   };
   // scroll: 'edge' = 현재 문장이 읽기 영역을 벗어날 때만 스크롤(종이는 두고 자가 내려가는 방식), 'each' = 매 문장 같은 높이로
-  const cfg = Object.assign({ dim: false, ruler: true, color: 'y', scroll: 'edge' }, LS.get('cfg', {}));
+  const cfg = Object.assign({ dim: false, ruler: false, color: 'y', scroll: 'edge' }, LS.get('cfg', {}));
+  // v2: 자 선 기본값을 끔으로 바꿈. 이전 버전에서 저장된 설정(ruler:true 기본값)도 끔으로 맞춘다.
+  if (!(cfg.v >= 2)) { cfg.ruler = false; cfg.v = 2; LS.set('cfg', cfg); }
   const data = Object.assign({ pos: null, hl: {} }, LS.get('doc:' + pid, {}));
   const save = () => LS.set('doc:' + pid, data);
   const saveCfg = () => LS.set('cfg', cfg);
