@@ -25,7 +25,8 @@
   // scroll: 'edge' = 현재 문장이 읽기 영역을 벗어날 때만 스크롤(종이는 두고 자가 내려가는 방식), 'each' = 매 문장 같은 높이로
   // mode: 'bar' = 하단 컨트롤러, 'gesture' = 화면 제스처 / hand: 컨트롤러 버튼 배치 기준 손
   // cur/lvl: 현재 문장 표시 색과 진하기(0 연하게, 1 보통, 2 진하게)
-  const cfg = Object.assign({ dim: false, ruler: false, color: 'y', scroll: 'edge', mode: 'bar', hand: 'left', cur: 'b', lvl: 1 }, LS.get('cfg', {}));
+  const cfg = Object.assign({ dim: false, ruler: false, color: 'y', scroll: 'edge', mode: 'bar', hand: 'left', cur: 'b', lvl: 1, links: 'off' }, LS.get('cfg', {}));
+  // links: 본문 안 링크(인용·그림·수식·절 번호) — off 글자처럼(기본), preview 미리보기 창, nav 원래대로 이동
   // v2: 자 선 기본값을 끔으로 바꿈. 이전 버전에서 저장된 설정(ruler:true 기본값)도 끔으로 맞춘다.
   if (!(cfg.v >= 2)) { cfg.ruler = false; cfg.v = 2; LS.set('cfg', cfg); }
   const data = Object.assign({ pos: null, hl: {} }, LS.get('doc:' + pid, {}));
@@ -305,6 +306,13 @@ article.ltx_document .pr-cur{outline:2px solid rgba(${c},${Math.min(.9, a * 3)})
 .pillrow.right{justify-content:flex-end}
 button.pill{height:44px;padding:0 16px;border-radius:22px;border:0!important;background:rgba(32,33,36,.78)!important;color:#fff!important;font-size:14px;font-weight:600;gap:10px;box-shadow:0 2px 10px rgba(0,0,0,.2)}
 button.pill.streak{background:rgba(194,24,91,.9)!important}
+.pv{pointer-events:auto;margin:0 8px 8px;max-height:min(45vh,var(--mh,70vh));overflow:auto;overscroll-behavior:contain;background:#fff;color:#1f1f1f;border:1px solid #dadce0;border-radius:14px;box-shadow:0 6px 24px rgba(0,0,0,.22);padding:12px 14px;font-size:14px;line-height:1.55}
+.pv .pvh{display:flex;align-items:center;gap:8px;margin-bottom:6px;font-size:12px;color:#5f6368;font-weight:600}
+.pv .pvh span{flex:1}
+.pv .pvh button{height:36px;padding:0 12px;font-size:13px;font-weight:500;border-radius:10px}
+.pv .pvb{overflow-x:auto}.pv .pvb img,.pv .pvb svg{max-width:100%;height:auto}
+.pv .pvb table{margin:auto}.pv .pvb figure{margin:0}.pv .pvb a{color:inherit;pointer-events:none}
+:host(.dark) .pv{background:#2b2a28;color:#ece9e6;border-color:#4a4744}
 .hint{margin:0 12px 8px;padding:10px 14px;border-radius:12px;background:rgba(32,33,36,.92);color:#fff;font-size:14px;line-height:1.55}
 .seg{display:flex;gap:8px;margin-bottom:8px}.seg button{flex:1;height:44px;font-weight:500}
 .seg button[aria-pressed=true]{border:2px solid #1a73e8}
@@ -337,6 +345,7 @@ textarea{width:100%;min-height:90px;font:13px ui-monospace,monospace;margin-top:
 [hidden]{display:none!important}
 </style>
 <div class="sheet" id="sheet" hidden role="dialog" aria-label="리더 메뉴"></div>
+<div class="pv" id="pv" hidden role="dialog" aria-label="링크 미리보기"></div>
 <div class="hint" id="hint" hidden role="status"></div>
 <div class="pillrow" id="pillrow" hidden><button class="pill" id="pill" aria-label="메뉴 열기"><span id="pinfo"></span><span aria-hidden="true">⋯</span></button></div>
 <div class="wrap" id="wrap">
@@ -434,6 +443,9 @@ textarea{width:100%;min-height:90px;font:13px ui-monospace,monospace;margin-top:
 <div class="seg"><button data-mode="bar" aria-pressed="${cfg.mode === 'bar'}">컨트롤러</button><button data-mode="gesture" aria-pressed="${cfg.mode === 'gesture'}">제스처</button></div>
 <div class="seg"><button data-hand="left" aria-pressed="${cfg.hand === 'left'}">왼손</button><button data-hand="right" aria-pressed="${cfg.hand !== 'left'}">오른손</button></div>
 <p class="note">${cfg.mode === 'gesture' ? GESTURE_HELP + '. 왼쪽으로 밀어도 다음입니다. 손 설정은 메뉴 버튼 위치를 정합니다.' : '손 설정에 따라 가장 자주 누르는 다음 버튼이 그 손 쪽에 크게 놓입니다.'}</p>
+<h4>본문 링크 (인용·그림·수식 번호)</h4>
+<div class="seg">${[['off', '끄기'], ['preview', '미리보기'], ['nav', '원래대로']].map(([k, n]) => `<button data-links="${k}" aria-pressed="${cfg.links === k}">${n}</button>`).join('')}</div>
+<p class="note">${{ preview: '누르면 이동하지 않고 아래에 내용을 보여 줍니다. 창의 이동 버튼으로 그 위치로 갈 수 있습니다.', off: '번호를 눌러도 아무 링크도 열지 않고, 일반 글자를 누른 것처럼 처리합니다.', nav: '누르면 원래대로 그 위치로 이동합니다.' }[cfg.links]}</p>
 <h4>현재 문장</h4>
 <div class="chips">${Object.entries(CUR).map(([k, [n, l, d]]) => `<button data-cur="${k}" aria-pressed="${cfg.cur === k}"><span class="dot" style="background:rgb(${isDark() ? d : l})"></span>${n}</button>`).join('')}</div>
 <div class="seg" style="margin-top:8px">${LVL.map((n, i) => `<button data-lvl="${i}" aria-pressed="${cfg.lvl === i}">${n}</button>`).join('')}</div>
@@ -455,7 +467,13 @@ textarea{width:100%;min-height:90px;font:13px ui-monospace,monospace;margin-top:
   }
   const closeMenu = () => { $('sheet').hidden = true; pin(); };
   $('more').onclick = $('pill').onclick = () => $('sheet').hidden ? openMenu() : closeMenu();
-  const onOutside = e => { if (!$('sheet').hidden && !e.composedPath().includes(host)) closeMenu(); };
+  // 메뉴·미리보기 바깥을 눌러 닫은 탭은 닫기만 하고 다음·이동으로 처리하지 않는다
+  let swallowUntil = 0;
+  const onOutside = e => {
+    if (e.composedPath().includes(host)) return;
+    if (!$('sheet').hidden) { closeMenu(); swallowUntil = Date.now() + 800; }
+    if (!$('pv').hidden) { closePv(); swallowUntil = Date.now() + 800; }
+  };
   document.addEventListener('pointerdown', onOutside, true);
   $('sheet').addEventListener('click', e => {
     const t = e.target.closest('button'); if (!t) return;
@@ -476,6 +494,7 @@ textarea{width:100%;min-height:90px;font:13px ui-monospace,monospace;margin-top:
       if (cfg.mode === 'gesture') { closeMenu(); gestureHint(); } else openMenu();
       return;
     }
+    if (t.dataset.links) { cfg.links = t.dataset.links; saveCfg(); openMenu(); return; }
     if (t.dataset.cur) { cfg.cur = t.dataset.cur; saveCfg(); applyTheme(); openMenu(); return; }
     if (t.dataset.lvl) { cfg.lvl = +t.dataset.lvl; saveCfg(); applyTheme(); openMenu(); return; }
     if (t.dataset.hand) { cfg.hand = t.dataset.hand; saveCfg(); applyMode(); openMenu(); return; }
@@ -493,6 +512,7 @@ textarea{width:100%;min-height:90px;font:13px ui-monospace,monospace;margin-top:
   const onKey = e => {
     if (e.metaKey || e.ctrlKey || e.altKey || /INPUT|TEXTAREA|SELECT/.test((e.composedPath()[0] || {}).tagName || '')) return;
     if (!$('sheet').hidden) { if (e.key === 'Escape') closeMenu(); return; }
+    if (!$('pv').hidden && e.key === 'Escape') { closePv(); return; }
     const k = e.key;
     if (k === 'ArrowDown' || k === 'j' || k === 'PageDown' || (k === ' ' && !e.shiftKey)) { e.preventDefault(); step(1); }
     else if (k === 'ArrowUp' || k === 'k' || k === 'PageUp' || (k === ' ' && e.shiftKey)) { e.preventDefault(); step(-1); }
@@ -502,9 +522,60 @@ textarea{width:100%;min-height:90px;font:13px ui-monospace,monospace;margin-top:
 
   /* 제스처 모드: 탭 = 다음, 오른쪽으로 밀기 = 이전(왼쪽으로 밀기 = 다음), 길게 누르기 = 형광펜
      가로로 끄는 동안 브라우저가 화면을 끌어가면 포인터 이벤트는 취소되므로 터치 이벤트로 판정한다. */
+  /* 본문 링크 미리보기 */
+  const inLink = el => {
+    const a = el && el.closest && el.closest('a[href]');
+    if (!a || !art.contains(a)) return null;
+    const h = a.getAttribute('href') || '';
+    if (h[0] === '#') return a;
+    return a.hash && a.origin === location.origin && a.pathname === location.pathname ? a : null;
+  };
+  let pvLink = null;
+  function pvContent(a) {
+    let id = a.hash.slice(1); try { id = decodeURIComponent(id); } catch {}
+    const t = id && document.getElementById(id); if (!t) return null;
+    const bib = t.closest('.ltx_bibitem');
+    if (bib) return ['참고문헌', bib.cloneNode(true)];
+    const fig = t.closest('figure') || (t.matches('figure') ? t : null);
+    if (fig) return [/table/i.test(fig.className) ? '표' : '그림', fig.cloneNode(true)];
+    const eq = t.closest('table.ltx_equation,table.ltx_equationgroup');
+    if (eq) return ['수식', eq.cloneNode(true)];
+    const hd = t.matches('h1,h2,h3,h4,h5,h6') ? t : t.querySelector('h1,h2,h3,h4,h5,h6');
+    const d = document.createElement('div');
+    if (hd) { const b = document.createElement('b'); b.textContent = hd.textContent.replace(/\s+/g, ' ').trim(); d.append(b); }
+    const p = t.matches('p') ? t : t.querySelector('p.ltx_p');
+    if (p) { const q = document.createElement('p'); const tx = p.textContent.replace(/\s+/g, ' ').trim(); q.textContent = tx.length > 320 ? tx.slice(0, 320) + '…' : tx; d.append(q); }
+    return d.childNodes.length ? ['본문', d] : null;
+  }
+  function openPv(a) {
+    const c = pvContent(a);
+    if (!c) { toast('미리 볼 내용을 찾지 못했습니다.'); return; }
+    pvLink = a;
+    const pv = $('pv'); pv.innerHTML = `<div class="pvh"><span>${c[0]}</span><button id="pvgo">이동</button><button id="pvx" aria-label="닫기">✕</button></div><div class="pvb"></div>`;
+    c[1].querySelectorAll('[id]').forEach(n => n.removeAttribute('id')); c[1].removeAttribute('id');
+    pv.querySelector('.pvb').append(c[1]); pv.hidden = false; pv.scrollTop = 0; pin();
+  }
+  function closePv() { $('pv').hidden = true; pvLink = null; pin(); }
+  let pvBypass = false;
+  $('pv').addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.id === 'pvx') closePv();
+    if (b.id === 'pvgo') { const a = pvLink; closePv(); if (a) { pvBypass = true; a.click(); pvBypass = false; } }
+  });
+  // 본문 링크 클릭 가로채기 (터치·마우스 공통)
+  const onLinkClick = e => {
+    if (pvBypass || host.style.display === 'none' || cfg.links === 'nav') return;
+    const a = inLink(e.target); if (!a) return;
+    e.preventDefault(); e.stopPropagation();
+    if (cfg.links === 'preview') openPv(a);
+  };
+  addEventListener('click', onLinkClick, true);
+  // 링크로 취급할지: '끄기'면 본문 링크는 일반 글자
+  const isLink = el => !!(el && el.closest && el.closest(INTERACTIVE)) && !(cfg.links === 'off' && inLink(el));
+
   const INTERACTIVE = 'a,button,input,textarea,select,label,summary,video,audio,[contenteditable],[role=button],.ltx_note_mark';
   let ts = null, gLp = 0, gLpFired = false, lastUserScroll = 0;
-  const readerOn = () => host.style.display !== 'none' && $('sheet').hidden;
+  const readerOn = () => host.style.display !== 'none' && $('sheet').hidden && $('pv').hidden;
   const gestureOn = () => cfg.mode === 'gesture' && readerOn();
   const hScrollable = el => {
     for (let n = el; n && n !== document.body; n = n.parentElement) {
@@ -515,12 +586,13 @@ textarea{width:100%;min-height:90px;font:13px ui-monospace,monospace;margin-top:
   const onScroll = () => { if (Date.now() > lastScroll) lastUserScroll = Date.now(); };
   const onTS = e => {
     clearTimeout(gLp); ts = null; gLpFired = false;
+    if (Date.now() < swallowUntil && e.touches.length === 1) { swallowUntil = 0; ts = { swallow: true, x: e.touches[0].clientX, y: e.touches[0].clientY, moved: false }; return; }
     if (!readerOn() || e.touches.length > 1 || e.composedPath().includes(host)) return;
     const t = e.touches[0], el = e.target.nodeType === 1 ? e.target : e.target.parentElement;
     const g = cfg.mode === 'gesture';
     // 가장자리 판정은 손가락이 닿은 순간의 화면 좌표로 한다
     ts = { x: t.clientX, y: t.clientY, sx: t.clientX - (vv ? vv.offsetLeft : 0), w: vv ? vv.width : innerWidth, at: Date.now(), sy: scrollY, moved: false,
-      link: !!(el && el.closest(INTERACTIVE)), hs: !!el && hScrollable(el), fling: Date.now() - lastUserScroll < 150,
+      link: isLink(el), hs: !!el && hScrollable(el), fling: Date.now() - lastUserScroll < 150,
       el, g, sel: !!String(getSelection() || '') };
     if (ts.link || !g) return;  // 컨트롤러 모드의 길게 누르기는 브라우저 기본(글자 선택)
     gLp = setTimeout(() => {
@@ -542,6 +614,7 @@ textarea{width:100%;min-height:90px;font:13px ui-monospace,monospace;margin-top:
   const onTE = e => {
     clearTimeout(gLp);
     const s = ts; ts = null;
+    if (s && s.swallow) { if (!s.moved) e.preventDefault(); return; }
     if (s && gLpFired) { e.preventDefault(); return; }
     if (!s || s.link) return;
     const t = e.changedTouches[0], dx = t.clientX - s.x, dy = t.clientY - s.y, dt = Date.now() - s.at;
@@ -563,7 +636,8 @@ textarea{width:100%;min-height:90px;font:13px ui-monospace,monospace;margin-top:
   // PC 마우스 클릭: 제스처 모드 = 다음, 컨트롤러 모드 = 그 문장으로 이동
   const onClick = e => {
     if (!readerOn() || e.pointerType !== 'mouse' || e.composedPath().includes(host)) return;
-    if (e.target.closest && e.target.closest(INTERACTIVE)) return;
+    if (Date.now() < swallowUntil) { swallowUntil = 0; return; }
+    if (isLink(e.target)) return;
     if (String(getSelection() || '')) return;
     if (cfg.mode === 'gesture') step(1); else jumpTo(unitAt(e.clientX, e.clientY, e.target));
   };
@@ -581,7 +655,7 @@ textarea{width:100%;min-height:90px;font:13px ui-monospace,monospace;margin-top:
     removeEventListener('keydown', onKey, true); removeEventListener('resize', placeRuler); ro.disconnect();
     removeEventListener('scroll', onScroll); removeEventListener('touchstart', onTS, true); removeEventListener('touchmove', onTM, true);
     removeEventListener('touchend', onTE, true); removeEventListener('touchcancel', onTC, true);
-    removeEventListener('contextmenu', onCtx, true); removeEventListener('click', onClick, true);
+    removeEventListener('contextmenu', onCtx, true); removeEventListener('click', onLinkClick, true); removeEventListener('click', onClick, true);
     document.removeEventListener('pointerdown', onOutside, true);
     hostRo.disconnect();
     if (vv) { vv.removeEventListener('resize', pin); vv.removeEventListener('scroll', pin); }
