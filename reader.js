@@ -501,13 +501,15 @@ textarea{width:100%;min-height:90px;font:13px ui-monospace,monospace;margin-top:
   const onTE = e => {
     clearTimeout(gLp);
     const s = ts; ts = null;
-    if (!s || gLpFired || s.link) return;
+    if (s && gLpFired) { e.preventDefault(); return; }
+    if (!s || s.link) return;
     const t = e.changedTouches[0], dx = t.clientX - s.x, dy = t.clientY - s.y, dt = Date.now() - s.at;
     if (!s.moved) {
       // 스크롤을 멈추려고 누른 탭은 넘기지 않는다
       if (dt < 500 && !s.fling && Math.abs(scrollY - s.sy) < 2) {
-        if (s.g) step(1);
-        else if (!s.sel) jumpTo(unitAt(s.x, s.y, s.el));  // 컨트롤러 모드: 탭한 문장으로 이동
+        // 리더가 처리한 탭은 취소해서 Chrome의 '탭하여 검색'(단어 선택 + 검색 패널)이 끼어들지 않게 한다
+        if (s.g) { e.preventDefault(); step(1); }
+        else if (!s.sel && s.el && art.contains(s.el)) { e.preventDefault(); jumpTo(unitAt(s.x, s.y, s.el)); }  // 컨트롤러 모드: 탭한 문장으로 이동
       }
       return;
     }
