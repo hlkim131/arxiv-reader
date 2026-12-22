@@ -25,7 +25,8 @@
   // scroll: 'edge' = 현재 문장이 읽기 영역을 벗어날 때만 스크롤(종이는 두고 자가 내려가는 방식), 'each' = 매 문장 같은 높이로
   // mode: 'bar' = 하단 컨트롤러, 'gesture' = 화면 제스처 / hand: 컨트롤러 버튼 배치 기준 손
   // cur/lvl: 현재 문장 표시 색과 진하기(0 연하게, 1 보통, 2 진하게)
-  const cfg = Object.assign({ dim: false, ruler: false, color: 'y', scroll: 'edge', mode: 'bar', hand: 'left', cur: 'b', lvl: 1, links: 'off' }, LS.get('cfg', {}));
+  const cfg = Object.assign({ dim: false, ruler: false, color: 'y', scroll: 'edge', mode: 'bar', hand: 'left', cur: 'b', lvl: 1, links: 'off', fit: true }, LS.get('cfg', {}));
+  // fit: 화면보다 넓은 수식·표·그림이 페이지 폭을 넓히지 않게 한다(조금 넓으면 축소, 많이 넓으면 그 요소만 가로 스크롤)
   // links: 본문 안 링크(인용·그림·수식·절 번호) — off 글자처럼(기본), preview 미리보기 창, nav 원래대로 이동
   // v2: 자 선 기본값을 끔으로 바꿈. 이전 버전에서 저장된 설정(ruler:true 기본값)도 끔으로 맞춘다.
   if (!(cfg.v >= 2)) { cfg.ruler = false; cfg.v = 2; LS.set('cfg', cfg); }
@@ -125,6 +126,9 @@ html.pr-dim article.ltx_document :is(${BLOCK}):not(.pr-cur){opacity:.4}
 article.ltx_document .pr-cur{outline-offset:4px;border-radius:4px}
 ${Object.entries(COLORS).map(([c, [, v]]) => `article.ltx_document .pr-h${c}{box-shadow:-6px 0 0 ${v}}`).join('\n')}
 html.pr-on body{padding-bottom:110px!important}
+html.pr-fit article.ltx_document img,html.pr-fit article.ltx_document svg{max-width:100%!important;height:auto!important}
+html.pr-fit article.ltx_document .pr-wide{display:block!important;max-width:100%!important;overflow-x:auto!important;overflow-y:hidden;overscroll-behavior-x:contain}
+html.pr-fit article.ltx_document .pr-zoom{zoom:var(--pr-z)}
 html.pr-gesture,html.pr-gesture body{overscroll-behavior-x:none}
 html.pr-gesture{touch-action:pan-y pinch-zoom}
 html.pr-gesture article.ltx_document{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
@@ -159,6 +163,31 @@ article.ltx_document .pr-cur{outline:2px solid rgba(${c},${Math.min(.9, a * 3)})
   const mqDark = matchMedia('(prefers-color-scheme: dark)'); mqDark.addEventListener('change', applyTheme);
   const ruler = document.createElement('div'); ruler.id = 'pr-ruler'; document.body.append(ruler);
   document.documentElement.classList.add('pr-on');
+
+  /* ---------- 넓은 수식·표 맞추기 ---------- */
+  const WIDE = 'table.ltx_equation,table.ltx_equationgroup,table.ltx_tabular,.ltx_transformed_outer,.ltx_listing,.ltx_inline-block,math[display=block]';
+  function unfit() {
+    art.querySelectorAll('.pr-wide').forEach(e => { e.classList.remove('pr-wide', 'pr-zoom'); e.style.removeProperty('--pr-z'); });
+    document.documentElement.classList.remove('pr-fit');
+  }
+  function fit() {
+    unfit();
+    if (!cfg.fit) return;
+    const H = document.documentElement; H.classList.add('pr-fit');
+    // 본문 글 단의 오른쪽 끝을 기준으로, 그보다 넘치는 바깥쪽 요소만 고른다
+    const ps = [...art.querySelectorAll('p.ltx_p')].slice(0, 20).map(q => q.getBoundingClientRect().right).filter(x => x > 0);
+    const edge = (ps.length ? Math.max(...ps) : H.clientWidth) + 2;
+    const wide = [...art.querySelectorAll(WIDE)].filter(e => !e.parentElement.closest(WIDE))
+      .filter(e => e.getBoundingClientRect().right > edge || e.scrollWidth > e.clientWidth + 1);
+    wide.forEach(e => e.classList.add('pr-wide'));
+    // 25% 정도까지는 축소해서 한눈에 보이게, 그보다 넓으면 그 요소 안에서 가로 스크롤
+    wide.forEach(e => {
+      const r = e.clientWidth / e.scrollWidth;
+      if (r < 0.999 && r >= 0.72) { e.style.setProperty('--pr-z', r.toFixed(3)); e.classList.add('pr-zoom'); }
+    });
+  }
+  let fitT = 0, fitW = innerWidth;
+  const onFitResize = () => { clearTimeout(fitT); fitT = setTimeout(() => { if (Math.abs((vv ? vv.width * vv.scale : innerWidth) - fitW) > 30) { fitW = vv ? vv.width * vv.scale : innerWidth; fit(); placeRuler(); } }, 250); };
 
   /* ---------- 칠하기 ---------- */
   function paint() {
@@ -453,6 +482,7 @@ textarea{width:100%;min-height:90px;font:13px ui-monospace,monospace;margin-top:
 <p class="note">형광펜을 칠한 문장에서는 현재 위치가 밑줄로 표시됩니다.</p>
 <h4>보기</h4>
 <label class="tog">나머지 문장 흐리게<input type="checkbox" id="cdim" ${cfg.dim ? 'checked' : ''}></label>
+<label class="tog">넓은 수식·표를 화면 폭에 맞추기<input type="checkbox" id="cfit" ${cfg.fit ? 'checked' : ''}></label>
 <label class="tog">매 문장마다 화면 스크롤<input type="checkbox" id="ceach" ${cfg.scroll === 'each' ? 'checked' : ''}></label>
 <p class="note">끄면(기본) 화면은 그대로 두고 자만 내려가다가, 화면 아래에 닿을 때만 한 번에 넘깁니다.</p>
 <h4>칠한 문장 ${list.length}개</h4>
@@ -504,6 +534,7 @@ textarea{width:100%;min-height:90px;font:13px ui-monospace,monospace;margin-top:
   $('sheet').addEventListener('change', e => {
     if (e.target.id === 'cdim') { cfg.dim = e.target.checked; document.documentElement.classList.toggle('pr-dim', cfg.dim); }
     if (e.target.id === 'cruler') { cfg.ruler = e.target.checked; placeRuler(); }
+    if (e.target.id === 'cfit') { cfg.fit = e.target.checked; fit(); placeRuler(); }
     if (e.target.id === 'ceach') cfg.scroll = e.target.checked ? 'each' : 'edge';
     saveCfg();
   });
@@ -653,6 +684,7 @@ textarea{width:100%;min-height:90px;font:13px ui-monospace,monospace;margin-top:
 
   function close() {
     removeEventListener('keydown', onKey, true); removeEventListener('resize', placeRuler); ro.disconnect();
+    removeEventListener('resize', onFitResize); clearTimeout(fitT); unfit();
     removeEventListener('scroll', onScroll); removeEventListener('touchstart', onTS, true); removeEventListener('touchmove', onTM, true);
     removeEventListener('touchend', onTE, true); removeEventListener('touchcancel', onTC, true);
     removeEventListener('contextmenu', onCtx, true); removeEventListener('click', onLinkClick, true); removeEventListener('click', onClick, true);
@@ -669,6 +701,8 @@ textarea{width:100%;min-height:90px;font:13px ui-monospace,monospace;margin-top:
   window.__pr = { toggle() { const hide = host.style.display !== 'none'; host.style.display = ruler.style.display = hide ? 'none' : ''; if (!hide) { pin(); placeRuler(); } }, close, units };
 
   document.documentElement.classList.toggle('pr-dim', cfg.dim);
+  fit(); fitW = vv ? vv.width * vv.scale : innerWidth;
+  addEventListener('resize', onFitResize);
   applyMode();
   if (cfg.mode === 'gesture' && !cfg.hinted) gestureHint();
   paint();
