@@ -22,14 +22,17 @@
     get(k, d) { try { const v = localStorage.getItem('pr:' + k); return v ? JSON.parse(v) : d; } catch { return d; } },
     set(k, v) { try { localStorage.setItem('pr:' + k, JSON.stringify(v)); } catch {} },
   };
-  // scroll: 'edge' = 현재 문장이 읽기 영역을 벗어날 때만 스크롤(종이는 두고 자가 내려가는 방식), 'each' = 매 문장 같은 높이로
-  // mode: 'bar' = 하단 컨트롤러, 'gesture' = 화면 제스처 / hand: 컨트롤러 버튼 배치 기준 손
-  // cur/lvl: 현재 문장 표시 색과 진하기(0 연하게, 1 보통, 2 진하게)
-  const cfg = Object.assign({ dim: false, ruler: false, color: 'y', scroll: 'edge', mode: 'bar', hand: 'left', cur: 'b', lvl: 1, links: 'off', fit: true, autoFull: true }, LS.get('cfg', {}));
+  // scroll: 다음·이전 때 화면을 움직일지. 'off' = 움직이지 않음(기본, 터치패드를 아래로 밀어 직접 맞춤),
+  //         'edge' = 현재 문장이 읽기 영역을 벗어날 때만, 'each' = 매 문장 같은 높이로
+  // hand: 터치패드를 놓을 쪽 / cur·lvl: 현재 문장 표시 색과 진하기(0 연하게, 1 보통, 2 진하게)
+  const cfg = Object.assign({ dim: false, ruler: false, color: 'y', scroll: 'off', hand: 'left', cur: 'b', lvl: 1, links: 'off', fit: true, autoFull: true }, LS.get('cfg', {}));
   // fit: 화면보다 넓은 수식·표·그림이 페이지 폭을 넓히지 않게 한다(조금 넓으면 축소, 많이 넓으면 그 요소만 가로 스크롤)
   // links: 본문 안 링크(인용·그림·수식·절 번호) — off 글자처럼(기본), preview 미리보기 창, nav 원래대로 이동
   // v2: 자 선 기본값을 끔으로 바꿈. 이전 버전에서 저장된 설정(ruler:true 기본값)도 끔으로 맞춘다.
-  if (!(cfg.v >= 2)) { cfg.ruler = false; cfg.v = 2; LS.set('cfg', cfg); }
+  if (!(cfg.v >= 2)) { cfg.ruler = false; cfg.v = 2; }
+  // v3: 버튼 컨트롤러·전체 제스처 모드를 터치패드로 바꾸고, 자동 스크롤 기본값을 끔으로 바꿈
+  if (!(cfg.v >= 3)) { cfg.scroll = 'off'; delete cfg.mode; delete cfg.hinted; cfg.v = 3; }
+  LS.set('cfg', cfg);
   const data = Object.assign({ pos: null, hl: {} }, LS.get('doc:' + pid, {}));
   const save = () => LS.set('doc:' + pid, data);
   const saveCfg = () => LS.set('cfg', cfg);
@@ -125,13 +128,10 @@ html.pr-dim *::highlight(pr-cur){color:var(--pr-ink,#111)}
 html.pr-dim article.ltx_document :is(${BLOCK}):not(.pr-cur){opacity:.4}
 article.ltx_document .pr-cur{outline-offset:4px;border-radius:4px}
 ${Object.entries(COLORS).map(([c, [, v]]) => `article.ltx_document .pr-h${c}{box-shadow:-6px 0 0 ${v}}`).join('\n')}
-html.pr-on body{padding-bottom:110px!important}
+html.pr-on body{padding-bottom:130px!important}
 html.pr-fit article.ltx_document img,html.pr-fit article.ltx_document svg{max-width:100%!important;height:auto!important}
 html.pr-fit article.ltx_document .pr-wide{display:block!important;max-width:100%!important;overflow-x:auto!important;overflow-y:hidden;overscroll-behavior-x:contain}
 html.pr-fit article.ltx_document .pr-zoom{zoom:var(--pr-z)}
-html.pr-gesture,html.pr-gesture body{overscroll-behavior-x:none}
-html.pr-gesture{touch-action:pan-y pinch-zoom}
-html.pr-gesture article.ltx_document{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 #pr-ruler{position:absolute;height:0;pointer-events:none;z-index:2147483000;transition:top .15s ease}
 @media(prefers-reduced-motion:reduce){#pr-ruler{transition:none}}`;
   document.head.append(css);
@@ -219,7 +219,7 @@ article.ltx_document .pr-cur{outline:2px solid rgba(${c},${Math.min(.9, a * 3)})
   /* ---------- 이동 ---------- */
   let idx = Math.max(0, units.findIndex(u => u.key === data.pos));
   const resumed = data.pos != null && units.some(u => u.key === data.pos);
-  let streak = false, lastScroll = 0, anim = 0;
+  let streak = false, lastScroll = 0, anim = 0, lastGo = 0, lastUserScroll = 0;
   // 문장을 보이게 하려면 얼마나 스크롤해야 하는지 (0이면 그대로 둔다)
   function scrollDelta(u) {
     const r = rectOf(u), v = view(), room = v.h - barH();
@@ -259,7 +259,26 @@ article.ltx_document .pr-cur{outline:2px solid rgba(${c},${Math.min(.9, a * 3)})
     const last = rs[rs.length - 1], a = art.getBoundingClientRect();
     Object.assign(ruler.style, { display: 'block', top: (last.bottom + scrollY + 3) + 'px', left: (a.left + scrollX) + 'px', width: a.width + 'px' });
   }
-  function go(i, scroll = true) {
+  // 화면 위에 붙어 있는 머리글(arXiv 상단 바 등)의 아래 끝
+  function topInset() {
+    const el = document.elementFromPoint((vv ? vv.width : innerWidth) / 2, 2);
+    for (let n = el; n && n !== document.body && n !== document.documentElement; n = n.parentElement) {
+      const ps = getComputedStyle(n).position;
+      if (ps === 'fixed' || ps === 'sticky') return Math.max(0, n.getBoundingClientRect().bottom);
+    }
+    return 0;
+  }
+  // 현재 문장을 화면 위쪽으로 (터치패드 아래로 밀기, 목록에서 이동, 이어 읽기)
+  function scrollToTop(u) { const r = rectOf(u), v = view(); animateBy(r.top - (v.top + topInset() + 12)); }
+  // 현재 문장이 읽기 영역(화면에서 컨트롤러를 뺀 부분) 밖에 있으면 'above' / 'below'
+  function where(u) {
+    const r = rectOf(u), v = view();
+    if (r.bottom < v.top + 4) return 'above';
+    if (r.top > v.top + v.h - barH() - 4) return 'below';
+    return '';
+  }
+  // how: 'auto' = 자동 스크롤 설정을 따름, 'show' = 화면 밖일 때만 위쪽으로 가져옴, 'none' = 움직이지 않음
+  function go(i, how = 'auto') {
     idx = Math.max(0, Math.min(units.length - 1, i));
     const u = units[idx];
     document.querySelectorAll('.pr-cur').forEach(e => e.classList.remove('pr-cur'));
@@ -267,16 +286,11 @@ article.ltx_document .pr-cur{outline:2px solid rgba(${c},${Math.min(.9, a * 3)})
     if (u.r) h.add(u.r); else u.el.classList.add('pr-cur');
     CSS.highlights.set('pr-cur', h); curUnder();
     if (streak && !data.hl[u.key]) { data.hl[u.key] = { c: cfg.color, t: textOf(u).slice(0, 80) }; paint(); }
-    if (scroll) { const dy = scrollDelta(u); if (dy) animateBy(dy); }
+    if (how === 'show') { if (where(u)) scrollToTop(u); }
+    else if (how === 'auto' && cfg.scroll !== 'off') { const dy = scrollDelta(u); if (dy) animateBy(dy); }
+    lastGo = Date.now();
     data.pos = u.key; save();
     placeRuler(); ui();
-  }
-  // 현재 문장이 화면 밖이면(손으로 스크롤한 경우) 화면에 보이는 첫 문장에서 다시 시작.
-  // 자동 스크롤이 진행 중이거나 막 끝났을 때는 판정하지 않는다.
-  function offscreen() {
-    if (Date.now() - lastScroll < 300) return false;
-    const r = rectOf(units[idx]), v = view();
-    return r.bottom < v.top || r.top > v.top + v.h - barH();
   }
   // 화면 안에 윗부분이 보이는 첫 문장. 없으면 화면 아래로 이어지는 첫 문장.
   function firstVisible() {
@@ -289,7 +303,10 @@ article.ltx_document .pr-cur{outline:2px solid rgba(${c},${Math.min(.9, a * 3)})
     }
     return after >= 0 ? after : idx;
   }
-  const step = d => { if (offscreen()) go(firstVisible()); else go(idx + d); };
+  // 손으로 스크롤해서 현재 문장이 화면 밖에 있으면 화면에 보이는 첫 문장부터 다시 시작한다.
+  // 자동 스크롤을 끈 채 다음으로 화면 아래까지 내려간 경우(손으로 스크롤하지 않음)는 그대로 이어 간다.
+  const userScrolled = () => lastUserScroll > lastGo;
+  const step = d => { if (userScrolled() && where(units[idx])) go(firstVisible()); else go(idx + d); };
   // 화면 좌표 (x, y)에 있는 문장. 없으면 -1.
   function unitAt(x, y, target) {
     if (!target || !art.contains(target)) return -1;
@@ -316,25 +333,36 @@ article.ltx_document .pr-cur{outline:2px solid rgba(${c},${Math.min(.9, a * 3)})
     go(i); return true;
   }
 
-  /* ---------- 컨트롤러 (Shadow DOM) ---------- */
+  /* ---------- 컨트롤러 (Shadow DOM): 터치패드 + 버튼 4개 ---------- */
   const host = document.createElement('div');
   host.id = 'pr-host';
   host.style.cssText = 'position:fixed;left:0;top:0;transform-origin:0 0;z-index:2147483001;pointer-events:none';
   const sh = host.attachShadow({ mode: 'open' });
+  const canFull = !!(document.documentElement.requestFullscreen && document.fullscreenEnabled);
   sh.innerHTML = `<style>
+<style>
 :host{all:initial}
 *{box-sizing:border-box;font-family:system-ui,-apple-system,"Noto Sans KR",sans-serif}
-.wrap{background:#fff;color:#1f1f1f;border-top:1px solid #dadce0;box-shadow:0 -4px 18px rgba(0,0,0,.08);padding:8px 10px calc(8px + env(safe-area-inset-bottom,0px))}
-:host(.dark) .wrap{background:#202124;color:#e8eaed;border-color:#3c4043}:host(.dark) .sheet{background:#202124!important;color:#e8eaed}:host(.dark) button{background:#303134!important;color:#e8eaed!important;border-color:#5f6368!important}:host(.dark) button.pri{background:#8ab4f8!important;color:#202124!important}:host(.dark) .li{border-color:#3c4043!important}
-.info{font-size:12px;color:#5f6368;text-align:center;margin-bottom:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.sheet,.wrap,.hint,button.pill{pointer-events:auto}
-.row{display:grid;grid-template-columns:1fr 1.3fr 1.6fr 48px;grid-template-areas:"prev mk next more";gap:8px;max-width:640px;margin:auto}
-.row.left{grid-template-columns:1.6fr 1.3fr 1fr 48px;grid-template-areas:"next mk prev more"}
-#prev{grid-area:prev}#mk{grid-area:mk}#next{grid-area:next}#more{grid-area:more}
-.pillrow{display:flex;padding:0 12px calc(12px + env(safe-area-inset-bottom,0px))}
-.pillrow.right{justify-content:flex-end}
-button.pill{height:44px;padding:0 16px;border-radius:22px;border:0!important;background:rgba(32,33,36,.78)!important;color:#fff!important;font-size:14px;font-weight:600;gap:10px;box-shadow:0 2px 10px rgba(0,0,0,.2)}
-button.pill.streak{background:rgba(194,24,91,.9)!important}
+.wrap{background:#fff;color:#1f1f1f;border-top:1px solid #dadce0;box-shadow:0 -4px 18px rgba(0,0,0,.08);padding:8px 14px calc(8px + env(safe-area-inset-bottom,0px))}
+.sheet,.wrap,.hint{pointer-events:auto}
+.ctl{display:grid;grid-template-columns:minmax(0,1fr) 128px;grid-template-areas:"pad btns";gap:8px;max-width:640px;margin:auto}
+.ctl.right{grid-template-columns:128px minmax(0,1fr);grid-template-areas:"btns pad"}
+#pad{grid-area:pad;height:96px;border-radius:14px;background:#f1f3f4;border:1px solid #e0e3e7;display:flex;flex-direction:column;justify-content:space-between;padding:10px 12px;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;cursor:pointer;transition:background-color .12s;overflow:hidden}
+#pad.hit{background:#dfe7f5}#pad.armed{background:#fff4c2}
+#pad .pi{font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#pad .ph{font-size:11.5px;color:#5f6368;line-height:1.4}
+#pad .ph.warn{color:#b3261e;font-weight:600}
+.btns{grid-area:btns;display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.btns button{height:44px;flex-direction:column;gap:1px;font-size:10.5px;font-weight:600;padding:0;border-radius:11px}
+.btns button .ic{font-size:17px;line-height:1;display:flex;align-items:center;justify-content:center;height:18px}
+.btns button.on{background:#fde7ef;border-color:#e91e63;color:#b0124e}
+.btns button.on .ic{animation:pulse 1.2s ease-in-out infinite}
+@keyframes pulse{50%{opacity:.45}}
+@media(prefers-reduced-motion:reduce){.btns button.on .ic{animation:none}}
+:host(.dark) #pad{background:#2d2e30;border-color:#3c4043}:host(.dark) #pad.hit{background:#394457}:host(.dark) #pad.armed{background:#4a4224}
+:host(.dark) #pad .ph{color:#9aa0a6}:host(.dark) #pad .ph.warn{color:#f2b8b5}
+:host(.dark) .btns button.on{background:#4a2433!important;border-color:#f48fb1!important;color:#f8bbd0!important}
+:host(.dark) .wrap{background:#202124;color:#e8eaed;border-color:#3c4043}:host(.dark) .sheet{background:#202124!important;color:#e8eaed}:host(.dark) button{background:#303134!important;color:#e8eaed!important;border-color:#5f6368!important}:host(.dark) .li{border-color:#3c4043!important}
 .pv{pointer-events:auto;margin:0 8px 8px;max-height:min(45vh,var(--mh,70vh));overflow:auto;overscroll-behavior:contain;background:#fff;color:#1f1f1f;border:1px solid #dadce0;border-radius:14px;box-shadow:0 6px 24px rgba(0,0,0,.22);padding:12px 14px;font-size:14px;line-height:1.55}
 .pv .pvh{display:flex;align-items:center;gap:8px;margin-bottom:6px;font-size:12px;color:#5f6368;font-weight:600}
 .pv .pvh span{flex:1}
@@ -348,12 +376,7 @@ button.pill.streak{background:rgba(194,24,91,.9)!important}
 :host(.dark) .chips button[aria-pressed=true],:host(.dark) .seg button[aria-pressed=true]{border:2px solid #8ab4f8!important;background:#394457!important}
 button{height:52px;border-radius:12px;border:1px solid #dadce0;background:#f8f9fa;color:#1f1f1f;font-size:16px;font-weight:600;display:flex;align-items:center;justify-content:center;gap:8px;cursor:pointer;-webkit-tap-highlight-color:transparent;touch-action:manipulation;user-select:none;-webkit-user-select:none}
 button:focus-visible{outline:3px solid #1a73e8;outline-offset:2px}
-button.pri{background:#1a73e8;color:#fff;border-color:#1a73e8}
 .dot{width:16px;height:16px;border-radius:50%;flex:none;border:1px solid rgba(0,0,0,.2)}
-#mk.on{border-width:2px}
-#mk.streak{animation:pulse 1.2s ease-in-out infinite}
-@keyframes pulse{50%{filter:brightness(.88)}}
-@media(prefers-reduced-motion:reduce){#mk.streak{animation:none}}
 .sheet{max-height:var(--mh,70vh);overflow:auto;overscroll-behavior:contain;background:#fff;color:#1f1f1f;border-radius:16px 16px 0 0;border-top:1px solid #dadce0;box-shadow:0 -8px 24px rgba(0,0,0,.18);padding:16px 16px 12px}
 .sheet .x{float:right;width:44px;height:44px}
 .sheet h3{margin:4px 0 10px;font-size:17px}
@@ -376,14 +399,18 @@ textarea{width:100%;min-height:90px;font:13px ui-monospace,monospace;margin-top:
 <div class="sheet" id="sheet" hidden role="dialog" aria-label="리더 메뉴"></div>
 <div class="pv" id="pv" hidden role="dialog" aria-label="링크 미리보기"></div>
 <div class="hint" id="hint" hidden role="status"></div>
-<div class="pillrow" id="pillrow" hidden><button class="pill" id="pill" aria-label="메뉴 열기"><span id="pinfo"></span><span aria-hidden="true">⋯</span></button></div>
 <div class="wrap" id="wrap">
-  <div class="info" id="info"></div>
-  <div class="row" id="row">
-    <button id="prev" aria-label="이전 문장">‹ 이전</button>
-    <button id="mk" aria-label="형광펜"><span class="dot" id="mkdot"></span><span id="mkt">형광펜</span></button>
-    <button id="next" class="pri" aria-label="다음 문장">다음 ›</button>
-    <button id="more" aria-label="메뉴">⋯</button>
+  <div class="ctl" id="ctl">
+    <div id="pad" role="button" tabindex="0" aria-label="터치패드: 탭 다음, 오른쪽으로 밀기 이전, 아래로 밀기 현재 문장을 화면 위로, 길게 누르기 형광펜">
+      <div class="pi" id="info"></div>
+      <div class="ph" id="phint"></div>
+    </div>
+    <div class="btns">
+      <button id="bcolor" aria-label="형광펜 색 바꾸기"><span class="ic"><span class="dot" id="cdot"></span></span><span id="cname"></span></button>
+      ${canFull ? '<button id="bfull" aria-label="전체 화면"><span class="ic">⛶</span><span id="fname">전체 화면</span></button>' : '<span></span>'}
+      <button id="bstreak" aria-label="연속 칠하기"><span class="ic">✎</span><span>연속</span></button>
+      <button id="more" aria-label="메뉴"><span class="ic">⋯</span><span>메뉴</span></button>
+    </div>
   </div>
 </div>
 `;
@@ -403,49 +430,34 @@ textarea{width:100%;min-height:90px;font:13px ui-monospace,monospace;margin-top:
   const $ = id => sh.getElementById(id);
   const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-  function ui() {
-    const u = units[idx], m = data.hl[u.key];
-    $('info').textContent = `${idx + 1} / ${units.length}${u.h ? ' · ' + u.h : ''}`;
-    $('mkdot').style.background = COLORS[cfg.color][1];
-    $('mk').classList.toggle('on', !!m);
-    $('mk').classList.toggle('streak', streak);
-    $('mkt').textContent = streak ? '칠하는 중' : m ? '지우기' : '형광펜';
-    $('pinfo').textContent = streak ? `칠하는 중 · ${idx + 1} / ${units.length}` : `${idx + 1} / ${units.length}`;
-    $('pill').classList.toggle('streak', streak);
+  const PAD_HELP = '탭 다음 · → 이전 · ↓ 화면 맞춤 · 길게 형광펜';
+  function padHint() {
+    const ph = $('phint'), w = where(units[idx]);
+    let t = PAD_HELP, warn = false;
+    if (streak) { t = '연속 칠하기 중 · 넘어가는 문장이 칠해집니다'; warn = true; }
+    else if (w && userScrolled()) t = '탭하면 화면에 보이는 첫 문장부터 읽습니다';
+    else if (w) { t = `현재 문장이 화면 ${w === 'below' ? '아래' : '위'}에 있습니다 · ↓ 밀어서 맞추기`; warn = true; }
+    if (ph.textContent !== t) ph.textContent = t;
+    ph.classList.toggle('warn', warn);
   }
-  function applyMode() {
-    const g = cfg.mode === 'gesture';
-    $('wrap').hidden = g; $('pillrow').hidden = !g;
-    $('row').classList.toggle('left', cfg.hand === 'left');
-    $('pillrow').classList.toggle('right', cfg.hand !== 'left');
-    document.documentElement.classList.toggle('pr-gesture', g);
-    pin();
+  function ui() {
+    const u = units[idx];
+    $('info').textContent = `${idx + 1} / ${units.length}${u.h ? ' · ' + u.h : ''}`;
+    $('cdot').style.background = COLORS[cfg.color][1];
+    $('cname').textContent = COLORS[cfg.color][0];
+    $('bstreak').classList.toggle('on', streak);
+    $('bstreak').setAttribute('aria-pressed', streak);
+    if ($('bfull')) $('fname').textContent = isFull() ? '해제' : '전체 화면';
+    $('ctl').classList.toggle('right', cfg.hand === 'right');
+    padHint();
   }
   let hintT = 0;
   function toast(text, ms = 2200) {
     clearTimeout(hintT); $('hint').textContent = text; $('hint').hidden = false; pin();
     hintT = setTimeout(() => { $('hint').hidden = true; pin(); }, ms);
   }
-  const GESTURE_HELP = '탭: 다음 · 오른쪽으로 밀기: 이전 · 현재 문장 길게: 형광펜 · 다른 문장 길게: 그 문장으로 이동';
-  function gestureHint() { if (!cfg.hinted) { cfg.hinted = true; saveCfg(); } toast(GESTURE_HELP, 5000); }
-
-  // 형광펜: 탭 = 현재 문장 칠하기/지우기, 길게 누름 = 연속 칠하기 켜기/끄기
-  let lp = null, lpFired = false;
-  $('mk').addEventListener('pointerdown', () => {
-    lpFired = false;
-    lp = setTimeout(() => { lpFired = true; streak = !streak; if (streak) mark(idx, true); ui(); navigator.vibrate && navigator.vibrate(20); }, 500);
-  });
-  ['pointerup', 'pointerleave', 'pointercancel'].forEach(t => $('mk').addEventListener(t, () => clearTimeout(lp)));
-  $('mk').addEventListener('contextmenu', e => e.preventDefault());
-  $('mk').addEventListener('click', () => {
-    if (lpFired) { lpFired = false; return; }
-    if (streak) { streak = false; ui(); return; }
-    mark(idx, !data.hl[units[idx].key]);
-  });
-  $('prev').onclick = () => step(-1);
 
   /* 전체 화면: Chrome 주소창과 상태 표시줄을 숨긴다. 브라우저 규칙상 사용자의 탭 안에서만 켤 수 있다. */
-  const canFull = !!(document.documentElement.requestFullscreen && document.fullscreenEnabled);
   const isFull = () => !!document.fullscreenElement;
   let autoDone = false;  // 이번 실행에서 자동 전체 화면을 한 번 시도했는지. 사용자가 나가면 다시 켜지 않는다.
   function setFull(on) {
@@ -455,10 +467,61 @@ textarea{width:100%;min-height:90px;font:13px ui-monospace,monospace;margin-top:
   }
   // 리더가 처리한 첫 탭에서 자동으로 켠다
   function autoFull() { if (autoDone || !cfg.autoFull || !canFull) return; autoDone = true; setFull(true); }
-  const onFsChange = () => { pin(); placeRuler(); if (!$('sheet').hidden) openMenu(); };
+  const onFsChange = () => { pin(); placeRuler(); ui(); if (!$('sheet').hidden) openMenu(); };
   document.addEventListener('fullscreenchange', onFsChange);
-  sh.addEventListener('click', e => { const b = e.target.closest('button'); if (b && /^(next|prev|mk|pill)$/.test(b.id)) autoFull(); }, true);
-  $('next').onclick = () => step(1);
+
+  /* 터치패드: 탭 = 다음, 오른쪽으로 밀기 = 이전(왼쪽 = 다음), 아래로 밀기 = 현재 문장을 화면 위로, 길게 누르기 = 형광펜
+     엄지를 패드에 올려 둔 채 쉬는 경우를 위해, 길게 누른 뒤 1.5초 안에 떼야 칠한다. */
+  const pad = $('pad');
+  let pp = null, ppT = 0;
+  const flash = c => { pad.classList.add(c); setTimeout(() => pad.classList.remove(c), 140); };
+  pad.addEventListener('pointerdown', e => {
+    if (!e.isPrimary || pp) { pp = null; clearTimeout(ppT); pad.classList.remove('armed'); return; }
+    pad.setPointerCapture(e.pointerId);
+    pp = { id: e.pointerId, x: e.clientX, y: e.clientY, t: Date.now(), moved: false, armed: false };
+    ppT = setTimeout(() => {
+      if (!pp || pp.moved) return;
+      pp.armed = true; pad.classList.add('armed'); navigator.vibrate && navigator.vibrate(15);
+      $('phint').textContent = data.hl[units[idx].key] ? '놓으면 지웁니다' : '놓으면 칠합니다';
+    }, 450);
+  });
+  pad.addEventListener('pointermove', e => {
+    if (!pp || e.pointerId !== pp.id) return;
+    if (Math.hypot(e.clientX - pp.x, e.clientY - pp.y) > 10) {
+      pp.moved = true; clearTimeout(ppT);
+      if (pp.armed) { pp.armed = false; pad.classList.remove('armed'); padHint(); }
+    }
+  });
+  pad.addEventListener('pointerup', e => {
+    if (!pp || e.pointerId !== pp.id) return;
+    clearTimeout(ppT); pad.classList.remove('armed');
+    const s = pp; pp = null;
+    const dx = e.clientX - s.x, dy = e.clientY - s.y, held = Date.now() - s.t;
+    if (s.armed) {
+      if (held < 1500) { autoFull(); mark(idx, !data.hl[units[idx].key]); flash('hit'); navigator.vibrate && navigator.vibrate(25); }
+      else padHint();
+      return;
+    }
+    if (!s.moved) { if (held < 450) { autoFull(); step(1); flash('hit'); } return; }
+    if (Math.abs(dx) >= 30 && Math.abs(dx) > Math.abs(dy) * 1.2) { autoFull(); step(dx > 0 ? -1 : 1); flash('hit'); return; }
+    if (dy >= 30 && dy > Math.abs(dx) * 1.2) { autoFull(); lastUserScroll = 0; scrollToTop(units[idx]); flash('hit'); setTimeout(padHint, 300); }
+  });
+  pad.addEventListener('pointercancel', () => { clearTimeout(ppT); pp = null; pad.classList.remove('armed'); padHint(); });
+  pad.addEventListener('contextmenu', e => e.preventDefault());
+  pad.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); step(1); } });
+
+  /* 버튼 */
+  $('bcolor').onclick = () => {
+    autoFull();
+    const ks = Object.keys(COLORS); cfg.color = ks[(ks.indexOf(cfg.color) + 1) % ks.length]; saveCfg(); ui();
+    toast(`형광펜 색: ${COLORS[cfg.color][0]}`, 1200);
+  };
+  if ($('bfull')) $('bfull').onclick = () => { autoDone = true; setFull(!isFull()); };
+  $('bstreak').onclick = () => {
+    autoFull();
+    streak = !streak; if (streak) mark(idx, true); ui();
+    toast(streak ? '연속 칠하기: 넘어가는 문장이 모두 칠해집니다. 다시 누르면 멈춥니다.' : '연속 칠하기를 멈췄습니다.', 1800);
+  };
 
   /* 메뉴 */
   function hlMd() {
@@ -479,14 +542,14 @@ textarea{width:100%;min-height:90px;font:13px ui-monospace,monospace;margin-top:
     const list = units.map((u, i) => [u, i]).filter(([u]) => data.hl[u.key]);
     $('sheet').innerHTML = `<button class="x" id="cx" aria-label="메뉴 닫기">✕</button><h3>형광펜 색</h3>
 <div class="chips">${Object.entries(COLORS).map(([c, [n, v]]) => `<button data-c="${c}" aria-pressed="${cfg.color === c}"><span class="dot" style="background:${v}"></span>${n}</button>`).join('')}</div>
-<div class="acts" style="margin-top:10px"><button id="cstreak">${streak ? '연속 칠하기 멈춤' : '연속 칠하기 시작'}</button></div>
-<p class="note">${cfg.mode === 'gesture'
-  ? '현재 문장(파란 문장)을 길게 누르면 칠하거나 지웁니다. 다른 문장을 길게 누르면 그 문장으로 이동합니다. 연속 칠하기를 켜면 넘어가는 문장이 모두 칠해지고, 길게 누르면 멈춥니다.'
-  : '형광펜 버튼을 탭하면 현재 문장을 칠하거나 지웁니다. 길게 누르면 연속 칠하기가 켜져서, 넘어가는 문장이 모두 칠해집니다. 다시 탭하면 멈춥니다. 본문의 문장을 탭하면 그 문장으로 이동합니다.'}</p>
-<h4>조작</h4>
-<div class="seg"><button data-mode="bar" aria-pressed="${cfg.mode === 'bar'}">컨트롤러</button><button data-mode="gesture" aria-pressed="${cfg.mode === 'gesture'}">제스처</button></div>
-<div class="seg"><button data-hand="left" aria-pressed="${cfg.hand === 'left'}">왼손</button><button data-hand="right" aria-pressed="${cfg.hand !== 'left'}">오른손</button></div>
-<p class="note">${cfg.mode === 'gesture' ? GESTURE_HELP + '. 왼쪽으로 밀어도 다음입니다. 손 설정은 메뉴 버튼 위치를 정합니다.' : '손 설정에 따라 가장 자주 누르는 다음 버튼이 그 손 쪽에 크게 놓입니다.'}</p>
+<p class="note">터치패드를 길게 누르면 현재 문장을 칠하거나 지웁니다. 연속 버튼을 켜면 넘어가는 문장이 모두 칠해집니다.</p>
+<h4>터치패드</h4>
+<p class="note" style="margin-top:0">탭 = 다음 · 오른쪽으로 밀기 = 이전(왼쪽 = 다음) · 아래로 밀기 = 현재 문장을 화면 위로 · 길게 누르기 = 형광펜. 본문의 문장을 탭하면 그 문장으로 이동합니다.</p>
+<div class="seg" style="margin-top:8px"><button data-hand="left" aria-pressed="${cfg.hand !== 'right'}">왼손</button><button data-hand="right" aria-pressed="${cfg.hand === 'right'}">오른손</button></div>
+<p class="note">고른 손 쪽에 터치패드가 놓입니다.</p>
+<h4>다음·이전 때 화면 스크롤</h4>
+<div class="seg">${[['off', '끄기'], ['edge', '끝에서만'], ['each', '매 문장']].map(([k, n]) => `<button data-scroll="${k}" aria-pressed="${cfg.scroll === k}">${n}</button>`).join('')}</div>
+<p class="note">${{ off: '화면은 그대로 두고 현재 문장만 움직입니다. 화면을 넘어가면 터치패드를 아래로 밀어 맞추세요.', edge: '현재 문장이 화면 아래에 닿을 때만 한 번에 넘깁니다.', each: '매 문장 같은 높이에 오도록 화면을 움직입니다.' }[cfg.scroll]}</p>
 <h4>본문 링크 (인용·그림·수식 번호)</h4>
 <div class="seg">${[['off', '끄기'], ['preview', '미리보기'], ['nav', '원래대로']].map(([k, n]) => `<button data-links="${k}" aria-pressed="${cfg.links === k}">${n}</button>`).join('')}</div>
 <p class="note">${{ preview: '누르면 이동하지 않고 아래에 내용을 보여 줍니다. 창의 이동 버튼으로 그 위치로 갈 수 있습니다.', off: '번호를 눌러도 아무 링크도 열지 않고, 일반 글자를 누른 것처럼 처리합니다.', nav: '누르면 원래대로 그 위치로 이동합니다.' }[cfg.links]}</p>
@@ -496,13 +559,10 @@ textarea{width:100%;min-height:90px;font:13px ui-monospace,monospace;margin-top:
 <label class="tog">현재 문장 아래 자 선<input type="checkbox" id="cruler" ${cfg.ruler ? 'checked' : ''}></label>
 <p class="note">형광펜을 칠한 문장에서는 현재 위치가 밑줄로 표시됩니다.</p>
 <h4>보기</h4>
-${canFull ? `<div class="acts"><button id="cfull">${isFull() ? '전체 화면 끄기' : '전체 화면'}</button></div>
-<label class="tog">첫 탭에서 자동으로 전체 화면<input type="checkbox" id="cauto" ${cfg.autoFull ? 'checked' : ''}></label>
-<p class="note">전체 화면에서는 주소창이 사라집니다. 뒤로 가기 제스처로 빠져나올 수 있고, 다른 페이지로 가면 풀립니다.</p>` : ''}
+${canFull ? `<label class="tog">첫 탭에서 자동으로 전체 화면<input type="checkbox" id="cauto" ${cfg.autoFull ? 'checked' : ''}></label>
+<p class="note">전체 화면 버튼으로 켜고 끕니다. 뒤로 가기 제스처로도 빠져나올 수 있고, 다른 페이지로 가면 풀립니다.</p>` : ''}
 <label class="tog">나머지 문장 흐리게<input type="checkbox" id="cdim" ${cfg.dim ? 'checked' : ''}></label>
 <label class="tog">넓은 수식·표를 화면 폭에 맞추기<input type="checkbox" id="cfit" ${cfg.fit ? 'checked' : ''}></label>
-<label class="tog">매 문장마다 화면 스크롤<input type="checkbox" id="ceach" ${cfg.scroll === 'each' ? 'checked' : ''}></label>
-<p class="note">끄면(기본) 화면은 그대로 두고 자만 내려가다가, 화면 아래에 닿을 때만 한 번에 넘깁니다.</p>
 <h4>칠한 문장 ${list.length}개</h4>
 <div class="acts"><button id="cmd">마크다운 복사</button><button id="cbak">백업 복사</button></div>
 <div>${list.map(([u, i]) => `<button class="li" data-i="${i}"><small><span class="dot" style="background:${COLORS[data.hl[u.key].c][1]}"></span>${esc(u.h)}</small>${esc(textOf(u))}</button>`).join('') || '<p class="note">아직 칠한 문장이 없습니다.</p>'}</div>
@@ -514,8 +574,8 @@ ${canFull ? `<div class="acts"><button id="cfull">${isFull() ? '전체 화면 �
     $('sheet').hidden = false; pin();
   }
   const closeMenu = () => { $('sheet').hidden = true; pin(); };
-  $('more').onclick = $('pill').onclick = () => $('sheet').hidden ? openMenu() : closeMenu();
-  // 메뉴·미리보기 바깥을 눌러 닫은 탭은 닫기만 하고 다음·이동으로 처리하지 않는다
+  $('more').onclick = () => $('sheet').hidden ? openMenu() : closeMenu();
+  // 메뉴·미리보기 바깥을 눌러 닫은 탭은 닫기만 하고 문장 이동으로 처리하지 않는다
   let swallowUntil = 0;
   const onOutside = e => {
     if (e.composedPath().includes(host)) return;
@@ -526,7 +586,7 @@ ${canFull ? `<div class="acts"><button id="cfull">${isFull() ? '전체 화면 �
   $('sheet').addEventListener('click', e => {
     const t = e.target.closest('button'); if (!t) return;
     if (t.dataset.c) { cfg.color = t.dataset.c; saveCfg(); ui(); openMenu(); return; }
-    if (t.dataset.i) { closeMenu(); go(+t.dataset.i); return; }
+    if (t.dataset.i) { closeMenu(); go(+t.dataset.i, 'show'); return; }
     if (t.id === 'cmd') copy(hlMd());
     if (t.id === 'cbak') copy(JSON.stringify({ paper: pid, hl: data.hl }));
     if (t.id === 'crest') {
@@ -537,17 +597,11 @@ ${canFull ? `<div class="acts"><button id="cfull">${isFull() ? '전체 화면 �
       } catch { msg('백업 형식이 올바르지 않습니다.'); }
     }
     if (t.id === 'cclose') close();
-    if (t.id === 'cfull') { autoDone = true; setFull(!isFull()); closeMenu(); return; }
-    if (t.dataset.mode) {
-      cfg.mode = t.dataset.mode; saveCfg(); applyMode();
-      if (cfg.mode === 'gesture') { closeMenu(); gestureHint(); } else openMenu();
-      return;
-    }
+    if (t.dataset.scroll) { cfg.scroll = t.dataset.scroll; saveCfg(); openMenu(); return; }
     if (t.dataset.links) { cfg.links = t.dataset.links; saveCfg(); openMenu(); return; }
     if (t.dataset.cur) { cfg.cur = t.dataset.cur; saveCfg(); applyTheme(); openMenu(); return; }
     if (t.dataset.lvl) { cfg.lvl = +t.dataset.lvl; saveCfg(); applyTheme(); openMenu(); return; }
-    if (t.dataset.hand) { cfg.hand = t.dataset.hand; saveCfg(); applyMode(); openMenu(); return; }
-    if (t.id === 'cstreak') { streak = !streak; if (streak) mark(idx, true); ui(); closeMenu(); return; }
+    if (t.dataset.hand) { cfg.hand = t.dataset.hand; saveCfg(); ui(); openMenu(); return; }
     if (t.id === 'cx') closeMenu();
   });
   $('sheet').addEventListener('change', e => {
@@ -555,11 +609,10 @@ ${canFull ? `<div class="acts"><button id="cfull">${isFull() ? '전체 화면 �
     if (e.target.id === 'cruler') { cfg.ruler = e.target.checked; placeRuler(); }
     if (e.target.id === 'cauto') cfg.autoFull = e.target.checked;
     if (e.target.id === 'cfit') { cfg.fit = e.target.checked; fit(); placeRuler(); }
-    if (e.target.id === 'ceach') cfg.scroll = e.target.checked ? 'each' : 'edge';
     saveCfg();
   });
 
-  /* 키보드 (PC) */
+  /* 키보드 (PC, 블루투스 페이지 터너) */
   const onKey = e => {
     if (e.metaKey || e.ctrlKey || e.altKey || /INPUT|TEXTAREA|SELECT/.test((e.composedPath()[0] || {}).tagName || '')) return;
     if (!$('sheet').hidden) { if (e.key === 'Escape') closeMenu(); return; }
@@ -567,12 +620,11 @@ ${canFull ? `<div class="acts"><button id="cfull">${isFull() ? '전체 화면 �
     const k = e.key;
     if (k === 'ArrowDown' || k === 'j' || k === 'PageDown' || (k === ' ' && !e.shiftKey)) { e.preventDefault(); step(1); }
     else if (k === 'ArrowUp' || k === 'k' || k === 'PageUp' || (k === ' ' && e.shiftKey)) { e.preventDefault(); step(-1); }
-    else if (e.key === 'h') { e.preventDefault(); mark(idx, !data.hl[units[idx].key]); }
+    else if (k === 'h') { e.preventDefault(); mark(idx, !data.hl[units[idx].key]); }
+    else if (k === 't') { e.preventDefault(); lastUserScroll = 0; scrollToTop(units[idx]); }
   };
   addEventListener('keydown', onKey, true);
 
-  /* 제스처 모드: 탭 = 다음, 오른쪽으로 밀기 = 이전(왼쪽으로 밀기 = 다음), 길게 누르기 = 형광펜
-     가로로 끄는 동안 브라우저가 화면을 끌어가면 포인터 이벤트는 취소되므로 터치 이벤트로 판정한다. */
   /* 본문 링크 미리보기 */
   const inLink = el => {
     const a = el && el.closest && el.closest('a[href]');
@@ -623,81 +675,52 @@ ${canFull ? `<div class="acts"><button id="cfull">${isFull() ? '전체 화면 �
   addEventListener('click', onLinkClick, true);
   // 링크로 취급할지: '끄기'면 본문 링크는 일반 글자
   const isLink = el => !!(el && el.closest && el.closest(INTERACTIVE)) && !(cfg.links === 'off' && inLink(el));
-
   const INTERACTIVE = 'a,button,input,textarea,select,label,summary,video,audio,[contenteditable],[role=button],.ltx_note_mark';
-  let ts = null, gLp = 0, gLpFired = false, lastUserScroll = 0;
+
+  /* 본문 탭 = 그 문장으로 이동. 스크롤을 멈추려는 탭, 글자 선택 중의 탭, 링크는 제외한다. */
+  let ts = null;
   const readerOn = () => host.style.display !== 'none' && $('sheet').hidden && $('pv').hidden;
-  const gestureOn = () => cfg.mode === 'gesture' && readerOn();
-  const hScrollable = el => {
-    for (let n = el; n && n !== document.body; n = n.parentElement) {
-      if (n.scrollWidth > n.clientWidth + 2 && /auto|scroll/.test(getComputedStyle(n).overflowX)) return true;
-    }
-    return false;
+  let hintRaf = 0;
+  const onScroll = () => {
+    if (Date.now() > lastScroll + 120) lastUserScroll = Date.now();
+    if (!hintRaf) hintRaf = requestAnimationFrame(() => { hintRaf = 0; padHint(); });
   };
-  const onScroll = () => { if (Date.now() > lastScroll) lastUserScroll = Date.now(); };
   const onTS = e => {
-    clearTimeout(gLp); ts = null; gLpFired = false;
+    ts = null;
     if (Date.now() < swallowUntil && e.touches.length === 1) { swallowUntil = 0; ts = { swallow: true, x: e.touches[0].clientX, y: e.touches[0].clientY, moved: false }; return; }
     if (!readerOn() || e.touches.length > 1 || e.composedPath().includes(host)) return;
     const t = e.touches[0], el = e.target.nodeType === 1 ? e.target : e.target.parentElement;
-    const g = cfg.mode === 'gesture';
-    // 가장자리 판정은 손가락이 닿은 순간의 화면 좌표로 한다
-    ts = { x: t.clientX, y: t.clientY, sx: t.clientX - (vv ? vv.offsetLeft : 0), w: vv ? vv.width : innerWidth, at: Date.now(), sy: scrollY, moved: false,
-      link: isLink(el), hs: !!el && hScrollable(el), fling: Date.now() - lastUserScroll < 150,
-      el, g, sel: !!String(getSelection() || '') };
-    if (ts.link || !g) return;  // 컨트롤러 모드의 길게 누르기는 브라우저 기본(글자 선택)
-    gLp = setTimeout(() => {
-      if (!ts || ts.moved) return;
-      gLpFired = true;
-      navigator.vibrate && navigator.vibrate(20);
-      // 현재 문장이 아닌 곳을 길게 누르면 그 문장으로 이동
-      const at = unitAt(ts.x, ts.y, ts.el);
-      if (at >= 0 && at !== idx) { jumpTo(at); return; }
-      if (streak) { streak = false; ui(); toast('연속 칠하기를 멈췄습니다.'); }
-      else mark(idx, !data.hl[units[idx].key]);
-    }, 500);
+    ts = { x: t.clientX, y: t.clientY, at: Date.now(), sy: scrollY, moved: false, link: isLink(el),
+      fling: Date.now() - lastUserScroll < 150, el, sel: !!String(getSelection() || '') };
   };
   const onTM = e => {
     if (!ts) return;
     const t = e.touches[0];
-    if (Math.hypot(t.clientX - ts.x, t.clientY - ts.y) > 10) { ts.moved = true; clearTimeout(gLp); }
+    if (Math.hypot(t.clientX - ts.x, t.clientY - ts.y) > 10) ts.moved = true;
   };
   const onTE = e => {
-    clearTimeout(gLp);
     const s = ts; ts = null;
     if (s && s.swallow) { if (!s.moved) e.preventDefault(); return; }
-    if (s && gLpFired) { e.preventDefault(); return; }
-    if (!s || s.link) return;
-    const t = e.changedTouches[0], dx = t.clientX - s.x, dy = t.clientY - s.y, dt = Date.now() - s.at;
-    if (!s.moved) {
-      // 스크롤을 멈추려고 누른 탭은 넘기지 않는다
-      if (dt < 500 && !s.fling && Math.abs(scrollY - s.sy) < 2) {
-        // 리더가 처리한 탭은 취소해서 Chrome의 '탭하여 검색'(단어 선택 + 검색 패널)이 끼어들지 않게 한다
-        if (s.g) { e.preventDefault(); autoFull(); step(1); }
-        else if (!s.sel && s.el && art.contains(s.el)) { e.preventDefault(); autoFull(); jumpTo(unitAt(s.x, s.y, s.el)); }  // 컨트롤러 모드: 탭한 문장으로 이동
-      }
-      return;
+    if (!s || s.link || s.moved) return;
+    // 리더가 처리한 탭은 취소해서 Chrome의 '탭하여 검색'(단어 선택 + 검색 패널)이 끼어들지 않게 한다
+    if (Date.now() - s.at < 500 && !s.fling && Math.abs(scrollY - s.sy) < 2 && !s.sel && s.el && art.contains(s.el)) {
+      e.preventDefault(); autoFull(); jumpTo(unitAt(s.x, s.y, s.el));
     }
-    if (!s.g) return;
-    // 화면 가장자리(시스템 뒤로 가기 영역)와 가로 스크롤 영역에서 시작한 밀기는 무시
-    if (Math.abs(dx) > 60 && Math.abs(dy) < Math.abs(dx) * 0.5 && dt < 700 && !s.hs && s.sx > 24 && s.sx < s.w - 24) step(dx > 0 ? -1 : 1);
   };
-  const onTC = () => { clearTimeout(gLp); ts = null; };
-  const onCtx = e => { if (cfg.mode === 'gesture' && art.contains(e.target)) e.preventDefault(); };
-  // PC 마우스 클릭: 제스처 모드 = 다음, 컨트롤러 모드 = 그 문장으로 이동
+  const onTC = () => { ts = null; };
+  // PC 마우스 클릭: 그 문장으로 이동
   const onClick = e => {
     if (!readerOn() || e.pointerType !== 'mouse' || e.composedPath().includes(host)) return;
     if (Date.now() < swallowUntil) { swallowUntil = 0; return; }
     if (isLink(e.target)) return;
     if (String(getSelection() || '')) return;
-    if (cfg.mode === 'gesture') step(1); else jumpTo(unitAt(e.clientX, e.clientY, e.target));
+    jumpTo(unitAt(e.clientX, e.clientY, e.target));
   };
   addEventListener('scroll', onScroll, { passive: true });
   addEventListener('touchstart', onTS, { passive: true, capture: true });
   addEventListener('touchmove', onTM, { passive: true, capture: true });
   addEventListener('touchend', onTE, { capture: true });
   addEventListener('touchcancel', onTC, { capture: true });
-  addEventListener('contextmenu', onCtx, true);
   addEventListener('click', onClick, true);
   const ro = new ResizeObserver(() => placeRuler()); ro.observe(art);
   addEventListener('resize', placeRuler);
@@ -708,14 +731,14 @@ ${canFull ? `<div class="acts"><button id="cfull">${isFull() ? '전체 화면 �
     removeEventListener('resize', onFitResize); clearTimeout(fitT); unfit();
     removeEventListener('scroll', onScroll); removeEventListener('touchstart', onTS, true); removeEventListener('touchmove', onTM, true);
     removeEventListener('touchend', onTE, true); removeEventListener('touchcancel', onTC, true);
-    removeEventListener('contextmenu', onCtx, true); removeEventListener('click', onLinkClick, true); removeEventListener('click', onClick, true);
+    removeEventListener('click', onLinkClick, true); removeEventListener('click', onClick, true);
     document.removeEventListener('pointerdown', onOutside, true);
     hostRo.disconnect();
     if (vv) { vv.removeEventListener('resize', pin); vv.removeEventListener('scroll', pin); }
     themeMo.disconnect(); mqDark.removeEventListener('change', applyTheme); curCss.remove();
     CSS.highlights.delete('pr-cur'); CSS.highlights.delete('pr-curu'); for (const c in COLORS) CSS.highlights.delete('pr-' + c);
     document.querySelectorAll('.pr-cur,.pr-hy,.pr-hg,.pr-hp').forEach(e => e.classList.remove('pr-cur', 'pr-hy', 'pr-hg', 'pr-hp'));
-    document.documentElement.classList.remove('pr-on', 'pr-dim', 'pr-gesture', 'pr-dark');
+    document.documentElement.classList.remove('pr-on', 'pr-dim', 'pr-dark');
     host.remove(); ruler.remove(); css.remove();
     delete window.__pr;
   }
@@ -724,8 +747,6 @@ ${canFull ? `<div class="acts"><button id="cfull">${isFull() ? '전체 화면 �
   document.documentElement.classList.toggle('pr-dim', cfg.dim);
   fit(); fitW = vv ? vv.width * vv.scale : innerWidth;
   addEventListener('resize', onFitResize);
-  applyMode();
-  if (cfg.mode === 'gesture' && !cfg.hinted) gestureHint();
   paint();
-  go(resumed ? idx : firstVisible(), true);
+  go(resumed ? idx : firstVisible(), 'show');
 })();

@@ -25,10 +25,12 @@ header p{margin:0;color:#c9d4f0;max-width:36em}
 .cur{background:rgba(66,133,244,.16);box-shadow:0 2px 0 rgba(26,115,232,.85)}
 .hy{background:rgba(255,212,0,.5)}
 .demo .bar{border-top:1px solid #dadce0;padding:8px 10px;font-family:system-ui,sans-serif}
-.demo .info{font-size:12px;color:#5f6368;text-align:center;margin-bottom:6px}
-.demo .row{display:grid;grid-template-columns:1.6fr 1.3fr 1fr 44px;gap:8px}
-.demo .row span{height:44px;border-radius:10px;border:1px solid #dadce0;background:#f8f9fa;display:flex;align-items:center;justify-content:center;gap:6px;font-weight:600;font-size:15px}
-.demo .row .pri{background:#1a73e8;color:#fff;border-color:#1a73e8}
+.demo .ctl{display:grid;grid-template-columns:1fr 112px;gap:8px}
+.demo .pad{height:88px;border-radius:12px;background:#f1f3f4;border:1px solid #e0e3e7;padding:9px 11px;display:flex;flex-direction:column;justify-content:space-between}
+.demo .pad b{font-size:13px}.demo .pad small{font-size:11px;color:#5f6368}
+.demo .btns{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.demo .btns span{height:41px;border-radius:10px;border:1px solid #dadce0;background:#f8f9fa;display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:10px;font-weight:600;gap:1px}
+.demo .btns i{font-style:normal;font-size:15px;line-height:1}
 .dot{width:14px;height:14px;border-radius:50%;background:rgba(255,212,0,.8);border:1px solid rgba(0,0,0,.2)}
 main{padding:8px 20px 48px}
 h2{font-size:24px;margin:34px 0 12px}
@@ -56,8 +58,9 @@ kbd{font:600 14px ui-monospace,monospace;background:var(--panel);border:1px soli
   <div class="ver">빌드 {{VERSION}} · 북마클릿 {{LEN}}자</div>
   <div class="demo" aria-hidden="true">
     <div class="doc"><h3>1 Introduction</h3>Foundation models have emerged as an effective paradigm in modern machine learning. <span class="cur">The backbone of these models are often sequence models, operating on arbitrary sequences of inputs.</span> <span class="hy">Modern models are predominantly based on a single type of sequence model: the Transformer.</span></div>
-    <div class="bar"><div class="info">12 / 658 · 1 Introduction</div>
-      <div class="row"><span class="pri">다음 ›</span><span><i class="dot"></i>형광펜</span><span>‹ 이전</span><span>⋯</span></div></div>
+    <div class="bar"><div class="ctl">
+      <div class="pad"><b>12 / 658 · 1 Introduction</b><small>탭 다음 · → 이전 · ↓ 화면 맞춤 · 길게 형광펜</small></div>
+      <div class="btns"><span><i class="dot"></i>노랑</span><span><i>⛶</i>전체 화면</span><span><i>✎</i>연속</span><span><i>⋯</i>메뉴</span></div></div></div>
   </div>
 </div></header>
 
@@ -100,17 +103,14 @@ kbd{font:600 14px ui-monospace,monospace;background:var(--panel);border:1px soli
 
   <h2>4. 조작</h2>
   <dl class="ctl">
-    <dt>다음 · 이전</dt><dd>한 문장씩 이동합니다. 그림·표·수식은 통째로 한 칸입니다. 손으로 스크롤해 현재 문장이 화면 밖에 있으면, 화면에 보이는 첫 문장부터 이어 읽습니다.</dd>
+    <dt>터치패드</dt><dd>아래 왼쪽의 넓은 회색 칸입니다. <b>탭</b> = 다음 문장, <b>오른쪽으로 밀기</b> = 이전 문장(왼쪽으로 밀면 다음), <b>아래로 밀기</b> = 현재 문장을 화면 위로 가져오기, <b>길게 누르기</b> = 형광펜(칠하기·지우기). 엄지를 올려 둔 채 쉬다가 칠해지지 않도록, 길게 누른 뒤 1.5초 안에 떼야 칠합니다. 그림·표·수식은 통째로 한 칸입니다.</dd>
+    <dt>화면 스크롤</dt><dd>기본은 <b>끄기</b>입니다. 다음으로 넘어가도 화면은 움직이지 않습니다. 현재 문장이 화면 밖으로 나가면 패드에 빨간 안내가 뜨고, 패드를 아래로 밀면 현재 문장이 화면 위로 옵니다. 메뉴에서 끝에서만·매 문장 스크롤로 바꿀 수 있습니다. 손으로 스크롤해서 다른 곳을 보고 있으면, 다음 탭은 화면에 보이는 첫 문장부터 시작합니다.</dd>
+    <dt>오른쪽 버튼</dt><dd><b>색</b>: 누를 때마다 노랑 → 초록 → 분홍. <b>전체 화면</b>: Chrome 주소창을 숨깁니다(리더 실행 뒤 첫 탭에서 자동으로도 켜짐, 메뉴에서 끌 수 있음). <b>연속</b>: 켜 두면 넘어가는 문장이 모두 칠해집니다. <b>메뉴</b>: 나머지 설정.</dd>
     <dt>문장 탭</dt><dd>본문의 문장을 탭하면 그 문장부터 읽습니다. 스크롤하던 손을 멈추려고 누른 탭이나 글자를 선택하던 중의 탭으로는 이동하지 않습니다.</dd>
     <dt>인용·그림·수식 번호</dt><dd>기본은 <b>끄기</b>입니다. 번호를 눌러도 참고문헌 목록으로 튀지 않고 일반 글자처럼 처리합니다. 메뉴에서 <b>미리보기</b>(내용을 작은 창으로 보여 주고, 이동 버튼으로 갈 수 있음)나 <b>원래대로</b>를 고를 수 있습니다.</dd>
-    <dt>전체 화면</dt><dd>리더를 실행한 뒤 처음 탭할 때 전체 화면이 켜져서 Chrome 주소창이 사라집니다. 뒤로 가기 제스처로 빠져나오고, 그 뒤로는 메뉴의 전체 화면 버튼으로 다시 켭니다. 자동으로 켜지는 것은 메뉴에서 끌 수 있습니다.</dd>
-    <dt>넓은 수식·표</dt><dd>화면보다 넓은 수식·표·그림 때문에 페이지가 옆으로 넓어지지 않게 맞춥니다. 조금 넓으면 살짝 줄이고, 많이 넓은 표는 그 표 안에서만 옆으로 밀어 봅니다. 두 번 탭해서 폭을 맞출 필요가 없습니다. 메뉴에서 끌 수 있습니다.</dd>
-    <dt>형광펜 탭</dt><dd>현재 문장을 칠합니다. 이미 칠해져 있으면 지웁니다.</dd>
-    <dt>형광펜 길게</dt><dd>연속 칠하기를 켭니다. 켜져 있는 동안 넘어가는 문장이 모두 칠해지고, 다시 탭하면 멈춥니다.</dd>
-    <dt>⋯ 메뉴</dt><dd>색(노랑·초록·분홍), 연속 칠하기, 조작 방식(컨트롤러·제스처), 본문 링크(끄기·미리보기·원래대로), 손(왼손·오른손), 나머지 흐리게, 현재 문장 색(파랑·회색·보라·청록)과 진하기(연하게·보통·진하게), 자 선(기본 꺼짐), 칠한 문장 목록, 마크다운 복사, 백업·복원, 리더 끄기.</dd>
-    <dt>왼손 · 오른손</dt><dd>기본은 왼손입니다. 가장 자주 누르는 다음 버튼이 왼쪽에 크게 놓입니다. 오른손을 고르면 좌우가 바뀝니다.</dd>
-    <dt>제스처 모드</dt><dd>컨트롤러 대신 화면 전체로 조작합니다. 탭은 다음, 오른쪽으로 밀기는 이전(왼쪽으로 밀면 다음)입니다. 현재 문장(파란 문장)을 길게 누르면 형광펜, 다른 문장을 길게 누르면 그 문장으로 이동합니다. 링크 탭, 스크롤을 멈추려는 탭, 화면 가장자리에서 시작한 밀기는 넘김으로 치지 않습니다. 메뉴는 아래 구석의 작은 <b>n / 전체 ⋯</b> 버튼으로 엽니다. 이 모드에서는 본문 글자를 선택할 수 없으니, 복사하려면 컨트롤러로 바꾸세요.</dd>
-    <dt>키보드 · 페이지 터너</dt><dd><kbd>↓</kbd> <kbd>J</kbd> <kbd>PageDown</kbd> <kbd>Space</kbd> 다음, <kbd>↑</kbd> <kbd>K</kbd> <kbd>PageUp</kbd> 이전, <kbd>H</kbd> 형광펜. 블루투스 페이지 터너(리모컨)도 그대로 쓸 수 있습니다.</dd>
+    <dt>넓은 수식·표</dt><dd>화면보다 넓은 수식·표·그림 때문에 페이지가 옆으로 넓어지지 않게 맞춥니다. 조금 넓으면 살짝 줄이고, 많이 넓은 표는 그 표 안에서만 옆으로 밀어 봅니다. 메뉴에서 끌 수 있습니다.</dd>
+    <dt>⋯ 메뉴</dt><dd>형광펜 색, 왼손·오른손(터치패드 위치), 화면 스크롤(끄기·끝에서만·매 문장), 본문 링크(끄기·미리보기·원래대로), 현재 문장 색과 진하기, 자 선, 자동 전체 화면, 나머지 흐리게, 넓은 수식·표 맞추기, 칠한 문장 목록, 마크다운 복사, 백업·복원, 리더 끄기.</dd>
+    <dt>키보드 · 페이지 터너</dt><dd><kbd>↓</kbd> <kbd>J</kbd> <kbd>PageDown</kbd> <kbd>Space</kbd> 다음, <kbd>↑</kbd> <kbd>K</kbd> <kbd>PageUp</kbd> 이전, <kbd>H</kbd> 형광펜, <kbd>T</kbd> 현재 문장을 화면 위로. 블루투스 페이지 터너(리모컨)도 그대로 쓸 수 있습니다.</dd>
   </dl>
   <p class="note">읽던 위치와 칠한 문장은 그 기기 Chrome의 arxiv.org 저장소에 논문 버전별로 남습니다. 다른 기기와 공유되지 않으니, 중요한 내용은 마크다운 복사나 백업 복사로 따로 보관하세요.</p>
   <p class="note">처음 실행할 때는 인터넷 연결이 필요합니다. 그 뒤로는 받아 둔 코드로 바로 실행하고, 최신 버전은 뒤에서 받아 다음 실행부터 씁니다. 북마크는 다시 만들 필요가 없고, 지금 쓰는 버전은 ⋯ 메뉴 맨 아래에서 볼 수 있습니다.</p>
