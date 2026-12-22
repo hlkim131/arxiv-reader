@@ -227,6 +227,31 @@ html.pr-gesture article.ltx_document{-webkit-user-select:none;user-select:none;-
     return after >= 0 ? after : idx;
   }
   const step = d => { if (offscreen()) go(firstVisible()); else go(idx + d); };
+  // 화면 좌표 (x, y)에 있는 문장. 없으면 -1.
+  function unitAt(x, y, target) {
+    if (!target || !art.contains(target)) return -1;
+    const bi = units.findIndex(u => u.el && u.el.contains(target));
+    if (bi >= 0) return bi;
+    const cr = document.caretRangeFromPoint ? document.caretRangeFromPoint(x, y)
+      : (c => { if (!c) return null; const r = document.createRange(); r.setStart(c.offsetNode, c.offset); return r; })(document.caretPositionFromPoint && document.caretPositionFromPoint(x, y));
+    if (!cr) return -1;
+    const hit = r => [...r.getClientRects()].some(q => x >= q.left - 4 && x <= q.right + 4 && y >= q.top - 4 && y <= q.bottom + 4);
+    let near = -1;
+    for (let i = 0; i < units.length; i++) {
+      const r = units[i].r; if (!r) continue;
+      let inside = false; try { inside = r.isPointInRange(cr.startContainer, cr.startOffset); } catch {}
+      if (!inside) continue;
+      if (hit(r)) return i;
+      if (near < 0) near = i;
+    }
+    // 글자 사이가 아닌 빈 곳(문단 끝 여백 등)은 가장 가까운 문장이라도 실제로 그 자리에 있어야 인정
+    return near >= 0 && hit(units[near].r) ? near : -1;
+  }
+  function jumpTo(i) {
+    if (i < 0) return false;
+    if (streak) { streak = false; toast('연속 칠하기를 멈췄습니다.'); }
+    go(i); return true;
+  }
 
   /* ---------- 컨트롤러 (Shadow DOM) ---------- */
   const host = document.createElement('div');
@@ -328,7 +353,7 @@ textarea{width:100%;min-height:90px;font:13px ui-monospace,monospace;margin-top:
     clearTimeout(hintT); $('hint').textContent = text; $('hint').hidden = false; pin();
     hintT = setTimeout(() => { $('hint').hidden = true; pin(); }, ms);
   }
-  const GESTURE_HELP = '탭: 다음 · 오른쪽으로 밀기: 이전 · 길게 누르기: 형광펜';
+  const GESTURE_HELP = '탭: 다음 · 오른쪽으로 밀기: 이전 · 현재 문장 길게: 형광펜 · 다른 문장 길게: 그 문장으로 이동';
   function gestureHint() { if (!cfg.hinted) { cfg.hinted = true; saveCfg(); } toast(GESTURE_HELP, 5000); }
 
   // 형광펜: 탭 = 현재 문장 칠하기/지우기, 길게 누름 = 연속 칠하기 켜기/끄기
@@ -368,8 +393,8 @@ textarea{width:100%;min-height:90px;font:13px ui-monospace,monospace;margin-top:
 <div class="chips">${Object.entries(COLORS).map(([c, [n, v]]) => `<button data-c="${c}" aria-pressed="${cfg.color === c}"><span class="dot" style="background:${v}"></span>${n}</button>`).join('')}</div>
 <div class="acts" style="margin-top:10px"><button id="cstreak">${streak ? '연속 칠하기 멈춤' : '연속 칠하기 시작'}</button></div>
 <p class="note">${cfg.mode === 'gesture'
-  ? '화면을 길게 누르면 현재 문장을 칠하거나 지웁니다. 연속 칠하기를 켜면 넘어가는 문장이 모두 칠해지고, 길게 누르면 멈춥니다.'
-  : '형광펜 버튼을 탭하면 현재 문장을 칠하거나 지웁니다. 길게 누르면 연속 칠하기가 켜져서, 넘어가는 문장이 모두 칠해집니다. 다시 탭하면 멈춥니다.'}</p>
+  ? '현재 문장(파란 문장)을 길게 누르면 칠하거나 지웁니다. 다른 문장을 길게 누르면 그 문장으로 이동합니다. 연속 칠하기를 켜면 넘어가는 문장이 모두 칠해지고, 길게 누르면 멈춥니다.'
+  : '형광펜 버튼을 탭하면 현재 문장을 칠하거나 지웁니다. 길게 누르면 연속 칠하기가 켜져서, 넘어가는 문장이 모두 칠해집니다. 다시 탭하면 멈춥니다. 본문의 문장을 탭하면 그 문장으로 이동합니다.'}</p>
 <h4>조작</h4>
 <div class="seg"><button data-mode="bar" aria-pressed="${cfg.mode === 'bar'}">컨트롤러</button><button data-mode="gesture" aria-pressed="${cfg.mode === 'gesture'}">제스처</button></div>
 <div class="seg"><button data-hand="left" aria-pressed="${cfg.hand === 'left'}">왼손</button><button data-hand="right" aria-pressed="${cfg.hand !== 'left'}">오른손</button></div>
@@ -438,7 +463,8 @@ textarea{width:100%;min-height:90px;font:13px ui-monospace,monospace;margin-top:
      가로로 끄는 동안 브라우저가 화면을 끌어가면 포인터 이벤트는 취소되므로 터치 이벤트로 판정한다. */
   const INTERACTIVE = 'a,button,input,textarea,select,label,summary,video,audio,[contenteditable],[role=button],.ltx_note_mark';
   let ts = null, gLp = 0, gLpFired = false, lastUserScroll = 0;
-  const gestureOn = () => cfg.mode === 'gesture' && host.style.display !== 'none' && $('sheet').hidden;
+  const readerOn = () => host.style.display !== 'none' && $('sheet').hidden;
+  const gestureOn = () => cfg.mode === 'gesture' && readerOn();
   const hScrollable = el => {
     for (let n = el; n && n !== document.body; n = n.parentElement) {
       if (n.scrollWidth > n.clientWidth + 2 && /auto|scroll/.test(getComputedStyle(n).overflowX)) return true;
@@ -448,18 +474,23 @@ textarea{width:100%;min-height:90px;font:13px ui-monospace,monospace;margin-top:
   const onScroll = () => { if (Date.now() > lastScroll) lastUserScroll = Date.now(); };
   const onTS = e => {
     clearTimeout(gLp); ts = null; gLpFired = false;
-    if (!gestureOn() || e.touches.length > 1 || e.composedPath().includes(host)) return;
+    if (!readerOn() || e.touches.length > 1 || e.composedPath().includes(host)) return;
     const t = e.touches[0], el = e.target.nodeType === 1 ? e.target : e.target.parentElement;
+    const g = cfg.mode === 'gesture';
     // 가장자리 판정은 손가락이 닿은 순간의 화면 좌표로 한다
     ts = { x: t.clientX, y: t.clientY, sx: t.clientX - (vv ? vv.offsetLeft : 0), w: vv ? vv.width : innerWidth, at: Date.now(), sy: scrollY, moved: false,
-      link: !!(el && el.closest(INTERACTIVE)), hs: !!el && hScrollable(el), fling: Date.now() - lastUserScroll < 150 };
-    if (ts.link) return;
+      link: !!(el && el.closest(INTERACTIVE)), hs: !!el && hScrollable(el), fling: Date.now() - lastUserScroll < 150,
+      el, g, sel: !!String(getSelection() || '') };
+    if (ts.link || !g) return;  // 컨트롤러 모드의 길게 누르기는 브라우저 기본(글자 선택)
     gLp = setTimeout(() => {
       if (!ts || ts.moved) return;
       gLpFired = true;
+      navigator.vibrate && navigator.vibrate(20);
+      // 현재 문장이 아닌 곳을 길게 누르면 그 문장으로 이동
+      const at = unitAt(ts.x, ts.y, ts.el);
+      if (at >= 0 && at !== idx) { jumpTo(at); return; }
       if (streak) { streak = false; ui(); toast('연속 칠하기를 멈췄습니다.'); }
       else mark(idx, !data.hl[units[idx].key]);
-      navigator.vibrate && navigator.vibrate(20);
     }, 500);
   };
   const onTM = e => {
@@ -474,20 +505,24 @@ textarea{width:100%;min-height:90px;font:13px ui-monospace,monospace;margin-top:
     const t = e.changedTouches[0], dx = t.clientX - s.x, dy = t.clientY - s.y, dt = Date.now() - s.at;
     if (!s.moved) {
       // 스크롤을 멈추려고 누른 탭은 넘기지 않는다
-      if (dt < 500 && !s.fling && Math.abs(scrollY - s.sy) < 2) step(1);
+      if (dt < 500 && !s.fling && Math.abs(scrollY - s.sy) < 2) {
+        if (s.g) step(1);
+        else if (!s.sel) jumpTo(unitAt(s.x, s.y, s.el));  // 컨트롤러 모드: 탭한 문장으로 이동
+      }
       return;
     }
+    if (!s.g) return;
     // 화면 가장자리(시스템 뒤로 가기 영역)와 가로 스크롤 영역에서 시작한 밀기는 무시
     if (Math.abs(dx) > 60 && Math.abs(dy) < Math.abs(dx) * 0.5 && dt < 700 && !s.hs && s.sx > 24 && s.sx < s.w - 24) step(dx > 0 ? -1 : 1);
   };
   const onTC = () => { clearTimeout(gLp); ts = null; };
   const onCtx = e => { if (cfg.mode === 'gesture' && art.contains(e.target)) e.preventDefault(); };
-  // PC에서 제스처 모드를 쓸 때: 마우스 클릭 = 다음
+  // PC 마우스 클릭: 제스처 모드 = 다음, 컨트롤러 모드 = 그 문장으로 이동
   const onClick = e => {
-    if (!gestureOn() || e.pointerType !== 'mouse' || e.composedPath().includes(host)) return;
+    if (!readerOn() || e.pointerType !== 'mouse' || e.composedPath().includes(host)) return;
     if (e.target.closest && e.target.closest(INTERACTIVE)) return;
     if (String(getSelection() || '')) return;
-    step(1);
+    if (cfg.mode === 'gesture') step(1); else jumpTo(unitAt(e.clientX, e.clientY, e.target));
   };
   addEventListener('scroll', onScroll, { passive: true });
   addEventListener('touchstart', onTS, { passive: true, capture: true });
