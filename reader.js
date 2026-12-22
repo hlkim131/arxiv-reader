@@ -25,7 +25,7 @@
   // scroll: 'edge' = 현재 문장이 읽기 영역을 벗어날 때만 스크롤(종이는 두고 자가 내려가는 방식), 'each' = 매 문장 같은 높이로
   // mode: 'bar' = 하단 컨트롤러, 'gesture' = 화면 제스처 / hand: 컨트롤러 버튼 배치 기준 손
   // cur/lvl: 현재 문장 표시 색과 진하기(0 연하게, 1 보통, 2 진하게)
-  const cfg = Object.assign({ dim: false, ruler: false, color: 'y', scroll: 'edge', mode: 'bar', hand: 'left', cur: 'b', lvl: 1, links: 'off', fit: true }, LS.get('cfg', {}));
+  const cfg = Object.assign({ dim: false, ruler: false, color: 'y', scroll: 'edge', mode: 'bar', hand: 'left', cur: 'b', lvl: 1, links: 'off', fit: true, autoFull: true }, LS.get('cfg', {}));
   // fit: 화면보다 넓은 수식·표·그림이 페이지 폭을 넓히지 않게 한다(조금 넓으면 축소, 많이 넓으면 그 요소만 가로 스크롤)
   // links: 본문 안 링크(인용·그림·수식·절 번호) — off 글자처럼(기본), preview 미리보기 창, nav 원래대로 이동
   // v2: 자 선 기본값을 끔으로 바꿈. 이전 버전에서 저장된 설정(ruler:true 기본값)도 끔으로 맞춘다.
@@ -443,6 +443,21 @@ textarea{width:100%;min-height:90px;font:13px ui-monospace,monospace;margin-top:
     mark(idx, !data.hl[units[idx].key]);
   });
   $('prev').onclick = () => step(-1);
+
+  /* 전체 화면: Chrome 주소창과 상태 표시줄을 숨긴다. 브라우저 규칙상 사용자의 탭 안에서만 켤 수 있다. */
+  const canFull = !!(document.documentElement.requestFullscreen && document.fullscreenEnabled);
+  const isFull = () => !!document.fullscreenElement;
+  let autoDone = false;  // 이번 실행에서 자동 전체 화면을 한 번 시도했는지. 사용자가 나가면 다시 켜지 않는다.
+  function setFull(on) {
+    if (!canFull) return;
+    if (on && !isFull()) document.documentElement.requestFullscreen({ navigationUI: 'hide' }).catch(() => {});
+    if (!on && isFull()) document.exitFullscreen().catch(() => {});
+  }
+  // 리더가 처리한 첫 탭에서 자동으로 켠다
+  function autoFull() { if (autoDone || !cfg.autoFull || !canFull) return; autoDone = true; setFull(true); }
+  const onFsChange = () => { pin(); placeRuler(); if (!$('sheet').hidden) openMenu(); };
+  document.addEventListener('fullscreenchange', onFsChange);
+  sh.addEventListener('click', e => { const b = e.target.closest('button'); if (b && /^(next|prev|mk|pill)$/.test(b.id)) autoFull(); }, true);
   $('next').onclick = () => step(1);
 
   /* 메뉴 */
@@ -481,6 +496,9 @@ textarea{width:100%;min-height:90px;font:13px ui-monospace,monospace;margin-top:
 <label class="tog">현재 문장 아래 자 선<input type="checkbox" id="cruler" ${cfg.ruler ? 'checked' : ''}></label>
 <p class="note">형광펜을 칠한 문장에서는 현재 위치가 밑줄로 표시됩니다.</p>
 <h4>보기</h4>
+${canFull ? `<div class="acts"><button id="cfull">${isFull() ? '전체 화면 끄기' : '전체 화면'}</button></div>
+<label class="tog">첫 탭에서 자동으로 전체 화면<input type="checkbox" id="cauto" ${cfg.autoFull ? 'checked' : ''}></label>
+<p class="note">전체 화면에서는 주소창이 사라집니다. 뒤로 가기 제스처로 빠져나올 수 있고, 다른 페이지로 가면 풀립니다.</p>` : ''}
 <label class="tog">나머지 문장 흐리게<input type="checkbox" id="cdim" ${cfg.dim ? 'checked' : ''}></label>
 <label class="tog">넓은 수식·표를 화면 폭에 맞추기<input type="checkbox" id="cfit" ${cfg.fit ? 'checked' : ''}></label>
 <label class="tog">매 문장마다 화면 스크롤<input type="checkbox" id="ceach" ${cfg.scroll === 'each' ? 'checked' : ''}></label>
@@ -519,6 +537,7 @@ textarea{width:100%;min-height:90px;font:13px ui-monospace,monospace;margin-top:
       } catch { msg('백업 형식이 올바르지 않습니다.'); }
     }
     if (t.id === 'cclose') close();
+    if (t.id === 'cfull') { autoDone = true; setFull(!isFull()); closeMenu(); return; }
     if (t.dataset.mode) {
       cfg.mode = t.dataset.mode; saveCfg(); applyMode();
       if (cfg.mode === 'gesture') { closeMenu(); gestureHint(); } else openMenu();
@@ -534,6 +553,7 @@ textarea{width:100%;min-height:90px;font:13px ui-monospace,monospace;margin-top:
   $('sheet').addEventListener('change', e => {
     if (e.target.id === 'cdim') { cfg.dim = e.target.checked; document.documentElement.classList.toggle('pr-dim', cfg.dim); }
     if (e.target.id === 'cruler') { cfg.ruler = e.target.checked; placeRuler(); }
+    if (e.target.id === 'cauto') cfg.autoFull = e.target.checked;
     if (e.target.id === 'cfit') { cfg.fit = e.target.checked; fit(); placeRuler(); }
     if (e.target.id === 'ceach') cfg.scroll = e.target.checked ? 'each' : 'edge';
     saveCfg();
@@ -653,8 +673,8 @@ textarea{width:100%;min-height:90px;font:13px ui-monospace,monospace;margin-top:
       // 스크롤을 멈추려고 누른 탭은 넘기지 않는다
       if (dt < 500 && !s.fling && Math.abs(scrollY - s.sy) < 2) {
         // 리더가 처리한 탭은 취소해서 Chrome의 '탭하여 검색'(단어 선택 + 검색 패널)이 끼어들지 않게 한다
-        if (s.g) { e.preventDefault(); step(1); }
-        else if (!s.sel && s.el && art.contains(s.el)) { e.preventDefault(); jumpTo(unitAt(s.x, s.y, s.el)); }  // 컨트롤러 모드: 탭한 문장으로 이동
+        if (s.g) { e.preventDefault(); autoFull(); step(1); }
+        else if (!s.sel && s.el && art.contains(s.el)) { e.preventDefault(); autoFull(); jumpTo(unitAt(s.x, s.y, s.el)); }  // 컨트롤러 모드: 탭한 문장으로 이동
       }
       return;
     }
@@ -683,6 +703,7 @@ textarea{width:100%;min-height:90px;font:13px ui-monospace,monospace;margin-top:
   addEventListener('resize', placeRuler);
 
   function close() {
+    document.removeEventListener('fullscreenchange', onFsChange); setFull(false);
     removeEventListener('keydown', onKey, true); removeEventListener('resize', placeRuler); ro.disconnect();
     removeEventListener('resize', onFitResize); clearTimeout(fitT); unfit();
     removeEventListener('scroll', onScroll); removeEventListener('touchstart', onTS, true); removeEventListener('touchmove', onTM, true);
