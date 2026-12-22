@@ -24,7 +24,8 @@
   };
   // scroll: 'edge' = 현재 문장이 읽기 영역을 벗어날 때만 스크롤(종이는 두고 자가 내려가는 방식), 'each' = 매 문장 같은 높이로
   // mode: 'bar' = 하단 컨트롤러, 'gesture' = 화면 제스처 / hand: 컨트롤러 버튼 배치 기준 손
-  const cfg = Object.assign({ dim: false, ruler: false, color: 'y', scroll: 'edge', mode: 'bar', hand: 'left' }, LS.get('cfg', {}));
+  // cur/lvl: 현재 문장 표시 색과 진하기(0 연하게, 1 보통, 2 진하게)
+  const cfg = Object.assign({ dim: false, ruler: false, color: 'y', scroll: 'edge', mode: 'bar', hand: 'left', cur: 'b', lvl: 1 }, LS.get('cfg', {}));
   // v2: 자 선 기본값을 끔으로 바꿈. 이전 버전에서 저장된 설정(ruler:true 기본값)도 끔으로 맞춘다.
   if (!(cfg.v >= 2)) { cfg.ruler = false; cfg.v = 2; LS.set('cfg', cfg); }
   const data = Object.assign({ pos: null, hl: {} }, LS.get('doc:' + pid, {}));
@@ -115,20 +116,46 @@
   const css = document.createElement('style');
   css.id = 'pr-style';
   css.textContent = `
-::highlight(pr-cur){background-color:rgba(66,133,244,.16)}
 ${Object.entries(COLORS).map(([c, [, v]]) => `::highlight(pr-${c}){background-color:${v}}`).join('\n')}
 html.pr-dim article.ltx_document{color:#a3a8b0}
+html.pr-dark.pr-dim article.ltx_document{color:#6f6b66}
 html.pr-dim *::highlight(pr-cur){color:var(--pr-ink,#111)}
 html.pr-dim article.ltx_document :is(${BLOCK}):not(.pr-cur){opacity:.4}
-article.ltx_document .pr-cur{outline:2px solid rgba(66,133,244,.55);outline-offset:4px;border-radius:4px}
+article.ltx_document .pr-cur{outline-offset:4px;border-radius:4px}
 ${Object.entries(COLORS).map(([c, [, v]]) => `article.ltx_document .pr-h${c}{box-shadow:-6px 0 0 ${v}}`).join('\n')}
 html.pr-on body{padding-bottom:110px!important}
 html.pr-gesture,html.pr-gesture body{overscroll-behavior-x:none}
 html.pr-gesture{touch-action:pan-y pinch-zoom}
 html.pr-gesture article.ltx_document{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
-#pr-ruler{position:absolute;height:0;border-top:2px solid rgba(26,115,232,.85);pointer-events:none;z-index:2147483000;transition:top .15s ease}
+#pr-ruler{position:absolute;height:0;pointer-events:none;z-index:2147483000;transition:top .15s ease}
 @media(prefers-reduced-motion:reduce){#pr-ruler{transition:none}}`;
   document.head.append(css);
+  // 현재 문장 표시: 색·진하기·테마에 따라 다시 만든다
+  const CUR = {
+    b: ['파랑', '66,133,244', '138,180,248'], s: ['회색', '95,99,104', '189,193,198'],
+    v: ['보라', '142,68,173', '197,138,249'], t: ['청록', '0,137,123', '77,208,192'],
+  };
+  const LVL = ['연하게', '보통', '진하게'], ALPHA = { light: [.09, .16, .26], dark: [.16, .26, .38] };
+  const curCss = document.createElement('style'); curCss.id = 'pr-style-cur'; document.head.append(curCss);
+  // arXiv는 테마를 <html data-theme>에 둔다(자동·라이트·다크 버튼). 없으면 시스템 설정을 따른다.
+  const isDark = () => { const t = document.documentElement.dataset.theme; return t ? t === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches; };
+  function applyTheme() {
+    const dark = isDark(), H = document.documentElement;
+    H.classList.toggle('pr-dark', dark);
+    const hostEl = document.getElementById('pr-host'); if (hostEl) hostEl.classList.toggle('dark', dark);
+    // 흐리게 모드에서 현재 문장에 줄 원래 글자색
+    const dim = H.classList.contains('pr-dim'); H.classList.remove('pr-dim');
+    H.style.setProperty('--pr-ink', getComputedStyle(art).color); H.classList.toggle('pr-dim', dim);
+    const c = (CUR[cfg.cur] || CUR.b)[dark ? 2 : 1], a = ALPHA[dark ? 'dark' : 'light'][cfg.lvl] ?? .16;
+    curCss.textContent = `::highlight(pr-cur){background-color:rgba(${c},${a})}
+::highlight(pr-curu){text-decoration:underline 2px rgba(${c},.95);text-underline-offset:3px}
+article.ltx_document .pr-cur{outline:2px solid rgba(${c},${Math.min(.9, a * 3)})}
+#pr-ruler{border-top:1.5px solid rgba(${c},.7)}`;
+  }
+  applyTheme();
+  const themeMo = new MutationObserver(() => applyTheme());
+  themeMo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+  const mqDark = matchMedia('(prefers-color-scheme: dark)'); mqDark.addEventListener('change', applyTheme);
   const ruler = document.createElement('div'); ruler.id = 'pr-ruler'; document.body.append(ruler);
   document.documentElement.classList.add('pr-on');
 
@@ -145,11 +172,18 @@ html.pr-gesture article.ltx_document{-webkit-user-select:none;user-select:none;-
       const m = data.hl[u.key]; if (m) u.el.classList.add('pr-h' + m.c);
     });
   }
+  // 칠한 문장에 커서가 오면 배경이 섞이므로, 현재 문장 색 밑줄을 더해 위치를 보여 준다
+  function curUnder() {
+    const h = new Highlight(); h.priority = 2;
+    const u = units[idx];
+    if (u && u.r && data.hl[u.key]) h.add(u.r);
+    CSS.highlights.set('pr-curu', h);
+  }
   function mark(i, on) {
     const u = units[i];
     if (on) data.hl[u.key] = { c: cfg.color, t: textOf(u).slice(0, 80) };
     else delete data.hl[u.key];
-    save(); paint(); ui();
+    save(); paint(); curUnder(); ui();
   }
 
   /* ---------- 이동 ---------- */
@@ -198,11 +232,10 @@ html.pr-gesture article.ltx_document{-webkit-user-select:none;user-select:none;-
   function go(i, scroll = true) {
     idx = Math.max(0, Math.min(units.length - 1, i));
     const u = units[idx];
-    document.documentElement.style.setProperty('--pr-ink', getComputedStyle(art).color);
     document.querySelectorAll('.pr-cur').forEach(e => e.classList.remove('pr-cur'));
     const h = new Highlight(); h.priority = 0;
     if (u.r) h.add(u.r); else u.el.classList.add('pr-cur');
-    CSS.highlights.set('pr-cur', h);
+    CSS.highlights.set('pr-cur', h); curUnder();
     if (streak && !data.hl[u.key]) { data.hl[u.key] = { c: cfg.color, t: textOf(u).slice(0, 80) }; paint(); }
     if (scroll) { const dy = scrollDelta(u); if (dy) animateBy(dy); }
     data.pos = u.key; save();
@@ -262,7 +295,7 @@ html.pr-gesture article.ltx_document{-webkit-user-select:none;user-select:none;-
 :host{all:initial}
 *{box-sizing:border-box;font-family:system-ui,-apple-system,"Noto Sans KR",sans-serif}
 .wrap{background:#fff;color:#1f1f1f;border-top:1px solid #dadce0;box-shadow:0 -4px 18px rgba(0,0,0,.08);padding:8px 10px calc(8px + env(safe-area-inset-bottom,0px))}
-@media(prefers-color-scheme:dark){.wrap{background:#202124;color:#e8eaed;border-color:#3c4043}.sheet{background:#202124!important;color:#e8eaed}button{background:#303134!important;color:#e8eaed!important;border-color:#5f6368!important}button.pri{background:#8ab4f8!important;color:#202124!important}.li{border-color:#3c4043!important}}
+:host(.dark) .wrap{background:#202124;color:#e8eaed;border-color:#3c4043}:host(.dark) .sheet{background:#202124!important;color:#e8eaed}:host(.dark) button{background:#303134!important;color:#e8eaed!important;border-color:#5f6368!important}:host(.dark) button.pri{background:#8ab4f8!important;color:#202124!important}:host(.dark) .li{border-color:#3c4043!important}
 .info{font-size:12px;color:#5f6368;text-align:center;margin-bottom:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .sheet,.wrap,.hint,button.pill{pointer-events:auto}
 .row{display:grid;grid-template-columns:1fr 1.3fr 1.6fr 48px;grid-template-areas:"prev mk next more";gap:8px;max-width:640px;margin:auto}
@@ -275,6 +308,7 @@ button.pill.streak{background:rgba(194,24,91,.9)!important}
 .hint{margin:0 12px 8px;padding:10px 14px;border-radius:12px;background:rgba(32,33,36,.92);color:#fff;font-size:14px;line-height:1.55}
 .seg{display:flex;gap:8px;margin-bottom:8px}.seg button{flex:1;height:44px;font-weight:500}
 .seg button[aria-pressed=true]{border:2px solid #1a73e8}
+:host(.dark) .chips button[aria-pressed=true],:host(.dark) .seg button[aria-pressed=true]{border:2px solid #8ab4f8!important;background:#394457!important}
 button{height:52px;border-radius:12px;border:1px solid #dadce0;background:#f8f9fa;color:#1f1f1f;font-size:16px;font-weight:600;display:flex;align-items:center;justify-content:center;gap:8px;cursor:pointer;-webkit-tap-highlight-color:transparent;touch-action:manipulation;user-select:none;-webkit-user-select:none}
 button:focus-visible{outline:3px solid #1a73e8;outline-offset:2px}
 button.pri{background:#1a73e8;color:#fff;border-color:#1a73e8}
@@ -316,6 +350,7 @@ textarea{width:100%;min-height:90px;font:13px ui-monospace,monospace;margin-top:
 </div>
 `;
   document.body.append(host);
+  host.classList.toggle('dark', isDark());
   function pin() {
     if (!vv) { Object.assign(host.style, { top: 'auto', bottom: '0', width: '100%' }); return; }
     const s = vv.scale || 1;
@@ -399,9 +434,13 @@ textarea{width:100%;min-height:90px;font:13px ui-monospace,monospace;margin-top:
 <div class="seg"><button data-mode="bar" aria-pressed="${cfg.mode === 'bar'}">컨트롤러</button><button data-mode="gesture" aria-pressed="${cfg.mode === 'gesture'}">제스처</button></div>
 <div class="seg"><button data-hand="left" aria-pressed="${cfg.hand === 'left'}">왼손</button><button data-hand="right" aria-pressed="${cfg.hand !== 'left'}">오른손</button></div>
 <p class="note">${cfg.mode === 'gesture' ? GESTURE_HELP + '. 왼쪽으로 밀어도 다음입니다. 손 설정은 메뉴 버튼 위치를 정합니다.' : '손 설정에 따라 가장 자주 누르는 다음 버튼이 그 손 쪽에 크게 놓입니다.'}</p>
+<h4>현재 문장</h4>
+<div class="chips">${Object.entries(CUR).map(([k, [n, l, d]]) => `<button data-cur="${k}" aria-pressed="${cfg.cur === k}"><span class="dot" style="background:rgb(${isDark() ? d : l})"></span>${n}</button>`).join('')}</div>
+<div class="seg" style="margin-top:8px">${LVL.map((n, i) => `<button data-lvl="${i}" aria-pressed="${cfg.lvl === i}">${n}</button>`).join('')}</div>
+<label class="tog">현재 문장 아래 자 선<input type="checkbox" id="cruler" ${cfg.ruler ? 'checked' : ''}></label>
+<p class="note">형광펜을 칠한 문장에서는 현재 위치가 밑줄로 표시됩니다.</p>
 <h4>보기</h4>
 <label class="tog">나머지 문장 흐리게<input type="checkbox" id="cdim" ${cfg.dim ? 'checked' : ''}></label>
-<label class="tog">현재 문장 아래 자 선<input type="checkbox" id="cruler" ${cfg.ruler ? 'checked' : ''}></label>
 <label class="tog">매 문장마다 화면 스크롤<input type="checkbox" id="ceach" ${cfg.scroll === 'each' ? 'checked' : ''}></label>
 <p class="note">끄면(기본) 화면은 그대로 두고 자만 내려가다가, 화면 아래에 닿을 때만 한 번에 넘깁니다.</p>
 <h4>칠한 문장 ${list.length}개</h4>
@@ -437,6 +476,8 @@ textarea{width:100%;min-height:90px;font:13px ui-monospace,monospace;margin-top:
       if (cfg.mode === 'gesture') { closeMenu(); gestureHint(); } else openMenu();
       return;
     }
+    if (t.dataset.cur) { cfg.cur = t.dataset.cur; saveCfg(); applyTheme(); openMenu(); return; }
+    if (t.dataset.lvl) { cfg.lvl = +t.dataset.lvl; saveCfg(); applyTheme(); openMenu(); return; }
     if (t.dataset.hand) { cfg.hand = t.dataset.hand; saveCfg(); applyMode(); openMenu(); return; }
     if (t.id === 'cstreak') { streak = !streak; if (streak) mark(idx, true); ui(); closeMenu(); return; }
     if (t.id === 'cx') closeMenu();
@@ -544,9 +585,10 @@ textarea{width:100%;min-height:90px;font:13px ui-monospace,monospace;margin-top:
     document.removeEventListener('pointerdown', onOutside, true);
     hostRo.disconnect();
     if (vv) { vv.removeEventListener('resize', pin); vv.removeEventListener('scroll', pin); }
-    CSS.highlights.delete('pr-cur'); for (const c in COLORS) CSS.highlights.delete('pr-' + c);
+    themeMo.disconnect(); mqDark.removeEventListener('change', applyTheme); curCss.remove();
+    CSS.highlights.delete('pr-cur'); CSS.highlights.delete('pr-curu'); for (const c in COLORS) CSS.highlights.delete('pr-' + c);
     document.querySelectorAll('.pr-cur,.pr-hy,.pr-hg,.pr-hp').forEach(e => e.classList.remove('pr-cur', 'pr-hy', 'pr-hg', 'pr-hp'));
-    document.documentElement.classList.remove('pr-on', 'pr-dim', 'pr-gesture');
+    document.documentElement.classList.remove('pr-on', 'pr-dim', 'pr-gesture', 'pr-dark');
     host.remove(); ruler.remove(); css.remove();
     delete window.__pr;
   }
