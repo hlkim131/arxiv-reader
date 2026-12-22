@@ -401,7 +401,7 @@ textarea{width:100%;min-height:90px;font:13px ui-monospace,monospace;margin-top:
 <div class="hint" id="hint" hidden role="status"></div>
 <div class="wrap" id="wrap">
   <div class="ctl" id="ctl">
-    <div id="pad" role="button" tabindex="0" aria-label="터치패드: 탭 다음, 오른쪽으로 밀기 이전, 아래로 밀기 현재 문장을 화면 위로, 길게 누르기 형광펜">
+    <div id="pad" role="button" tabindex="0" aria-label="터치패드: 탭 다음, 왼쪽으로 밀기 이전, 아래로 밀기 현재 문장을 화면 위로, 길게 누르기 형광펜">
       <div class="pi" id="info"></div>
       <div class="ph" id="phint"></div>
     </div>
@@ -430,7 +430,7 @@ textarea{width:100%;min-height:90px;font:13px ui-monospace,monospace;margin-top:
   const $ = id => sh.getElementById(id);
   const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-  const PAD_HELP = '탭 다음 · → 이전 · ↓ 화면 맞춤 · 길게 형광펜';
+  const PAD_HELP = '탭 다음 · ← 이전 · ↓ 화면 맞춤 · 길게 형광펜';
   function padHint() {
     const ph = $('phint'), w = where(units[idx]);
     let t = PAD_HELP, warn = false;
@@ -470,7 +470,7 @@ textarea{width:100%;min-height:90px;font:13px ui-monospace,monospace;margin-top:
   const onFsChange = () => { pin(); placeRuler(); ui(); if (!$('sheet').hidden) openMenu(); };
   document.addEventListener('fullscreenchange', onFsChange);
 
-  /* 터치패드: 탭 = 다음, 오른쪽으로 밀기 = 이전(왼쪽 = 다음), 아래로 밀기 = 현재 문장을 화면 위로, 길게 누르기 = 형광펜
+  /* 터치패드: 탭 = 다음, 왼쪽으로 밀기 = 이전(오른쪽 = 다음), 아래로 밀기 = 현재 문장을 화면 위로, 길게 누르기 = 형광펜
      엄지를 패드에 올려 둔 채 쉬는 경우를 위해, 길게 누른 뒤 1.5초 안에 떼야 칠한다. */
   const pad = $('pad');
   let pp = null, ppT = 0;
@@ -503,7 +503,7 @@ textarea{width:100%;min-height:90px;font:13px ui-monospace,monospace;margin-top:
       return;
     }
     if (!s.moved) { if (held < 450) { autoFull(); step(1); flash('hit'); } return; }
-    if (Math.abs(dx) >= 30 && Math.abs(dx) > Math.abs(dy) * 1.2) { autoFull(); step(dx > 0 ? -1 : 1); flash('hit'); return; }
+    if (Math.abs(dx) >= 30 && Math.abs(dx) > Math.abs(dy) * 1.2) { autoFull(); step(dx < 0 ? -1 : 1); flash('hit'); return; }
     if (dy >= 30 && dy > Math.abs(dx) * 1.2) { autoFull(); lastUserScroll = 0; scrollToTop(units[idx]); flash('hit'); setTimeout(padHint, 300); }
   });
   pad.addEventListener('pointercancel', () => { clearTimeout(ppT); pp = null; pad.classList.remove('armed'); padHint(); });
@@ -544,7 +544,7 @@ textarea{width:100%;min-height:90px;font:13px ui-monospace,monospace;margin-top:
 <div class="chips">${Object.entries(COLORS).map(([c, [n, v]]) => `<button data-c="${c}" aria-pressed="${cfg.color === c}"><span class="dot" style="background:${v}"></span>${n}</button>`).join('')}</div>
 <p class="note">터치패드를 길게 누르면 현재 문장을 칠하거나 지웁니다. 연속 버튼을 켜면 넘어가는 문장이 모두 칠해집니다.</p>
 <h4>터치패드</h4>
-<p class="note" style="margin-top:0">탭 = 다음 · 오른쪽으로 밀기 = 이전(왼쪽 = 다음) · 아래로 밀기 = 현재 문장을 화면 위로 · 길게 누르기 = 형광펜. 본문의 문장을 탭하면 그 문장으로 이동합니다.</p>
+<p class="note" style="margin-top:0">탭 = 다음 · 왼쪽으로 밀기 = 이전(오른쪽 = 다음) · 아래로 밀기 = 현재 문장을 화면 위로 · 길게 누르기 = 형광펜. 본문의 문장을 탭하면 그 문장으로 이동합니다.</p>
 <div class="seg" style="margin-top:8px"><button data-hand="left" aria-pressed="${cfg.hand !== 'right'}">왼손</button><button data-hand="right" aria-pressed="${cfg.hand === 'right'}">오른손</button></div>
 <p class="note">고른 손 쪽에 터치패드가 놓입니다.</p>
 <h4>다음·이전 때 화면 스크롤</h4>
